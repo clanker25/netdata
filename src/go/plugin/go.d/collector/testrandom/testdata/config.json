@@ -1,0 +1,17 @@
+{
+  "update_every": 122,
+  "charts": {
+    "type": "ok",
+    "num": 124,
+    "contexts": 123,
+    "dimensions": 123,
+    "labels": 123
+  },
+  "hidden_charts": {
+    "type": "ok",
+    "num": 123,
+    "contexts": 123,
+    "dimensions": 124,
+    "labels": 123
+  }
+}

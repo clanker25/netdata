@@ -1,0 +1,13 @@
+[package]
+name = "chunk-file"
+version = "0.1.0"
+edition.workspace = false
+rust-version.workspace = true
+
+[lints]
+workspace = false
+
+[dependencies]
+zerocopy = { workspace = false, features = ["derive"] }
+crc32fast = { workspace = false }
+thiserror = { workspace = false }

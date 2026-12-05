@@ -1,0 +1,17 @@
+[package]
+name = "otel-derived-metrics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = false
+
+[dependencies]
+anyhow = { workspace = true }
+netdata-plugin-metrics = { workspace = false }
+otel-bridge = { workspace = true }
+opentelemetry-proto = { workspace = false }
+
+[dev-dependencies]
+netdata-plugin-protocol = { workspace = true, features = ["test-support"] }

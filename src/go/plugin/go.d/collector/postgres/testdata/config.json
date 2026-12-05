@@ -1,0 +1,32 @@
+{
+  "vnode": "ok",
+  "update_every": 123,
+  "autodetection_retry": 123,
+  "dsn": "ok",
+  "cloud_auth": {
+    "provider": "none"
+  },
+  "timeout": 123.123,
+  "collect_databases_matching": "ok",
+  "transaction_time_histogram": [
+    123.123
+  ],
+  "query_time_histogram": [
+    123.123
+  ],
+  "max_db_tables": 123,
+  "max_db_indexes": 122,
+  "max_statements": 123,
+  "functions": {
+    "top_queries": {
+      "disabled": true,
+      "timeout": 123.123,
+      "limit": 124
+    },
+    "query_plan": {
+      "disabled": true,
+      "plan_all_statements": true,
+      "timeout": 123.123
+    }
+  }
+}

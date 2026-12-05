@@ -1,0 +1,787 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "libnetdata/common.h"
+#include "gorilla.h"
+
+#include <cassert>
+#include <climits>
+#include <cstdio>
+#include <cstring>
+
+using std::size_t;
+
+template <typename T>
+static constexpr size_t bit_size() noexcept
+{
+    static_assert((sizeof(T) * CHAR_BIT) == 32 || (sizeof(T) * CHAR_BIT) == 64,
+                  "Word size should be 32 or 64 bits.");
+    return (sizeof(T) * CHAR_BIT);
+}
+
+static uint32_t gorilla_buffer_nbytes(uint32_t nbits) {
+    uint32_t slots = (nbits + RRDENG_GORILLA_32BIT_SLOT_BITS - 1) / RRDENG_GORILLA_32BIT_SLOT_BITS;
+    assert(slots > 0 && slots <= RRDENG_GORILLA_32BIT_BUFFER_SLOTS);
+
+    // this is needed to avoid heap buffer overflow in bit_buffer_read()
+    if(slots < RRDENG_GORILLA_32BIT_BUFFER_SLOTS)
+        slots++;
+
+    return slots * RRDENG_GORILLA_32BIT_SLOT_BYTES;
+}
+
+static constexpr size_t gorilla_buffer_data_bits(size_t n) {
+    return (n * bit_size<uint32_t>()) - (sizeof(gorilla_header_t) * CHAR_BIT);
+}
+
+static bool gorilla_disk_buffer_has_valid_nbits(const gorilla_buffer_t *gbuf) {
+    return gbuf->header.nbits < gorilla_buffer_data_bits(RRDENG_GORILLA_32BIT_BUFFER_SLOTS);
+}
+
+static uint32_t gorilla_data_word_load(const uint32_t *word)
+{
+    return __atomic_load_n(word, __ATOMIC_RELAXED);
+}
+
+static void gorilla_data_word_store(uint32_t *word, uint32_t value)
+{
+    __atomic_store_n(word, value, __ATOMIC_RELAXED);
+}
+
+static void gorilla_data_word_or(uint32_t *word, uint32_t value)
+{
+    __atomic_fetch_or(word, value, __ATOMIC_RELAXED);
+}
+
+static void bit_buffer_write(uint32_t *buf, size_t pos, uint32_t v, size_t nbits)
+{
+    assert(nbits > 0 && nbits <= bit_size<uint32_t>());
+
+    const size_t index = pos / bit_size<uint32_t>();
+    const size_t offset = pos % bit_size<uint32_t>();
+
+    if (offset == 0) {
+        gorilla_data_word_store(&buf[index], v);
+    } else {
+        const size_t remaining_bits = bit_size<uint32_t>() - offset;
+
+        // write the lower part of the value
+        const uint32_t low_bits_mask = ((uint32_t) 1 << remaining_bits) - 1;
+        const uint32_t lowest_bits_in_value = v & low_bits_mask;
+        gorilla_data_word_or(&buf[index], lowest_bits_in_value << offset);
+
+        if (nbits > remaining_bits) {
+            // write the upper part of the value
+            const uint32_t high_bits_mask = ~low_bits_mask;
+            const uint32_t highest_bits_in_value = (v & high_bits_mask) >> (remaining_bits);
+            gorilla_data_word_store(&buf[index + 1], highest_bits_in_value);
+        }
+    }
+}
+
+static void bit_buffer_read(const uint32_t *buf, size_t pos, uint32_t *v, size_t nbits)
+{
+    assert(nbits > 0 && nbits <= bit_size<uint32_t>());
+
+    const size_t index = pos / bit_size<uint32_t>();
+    const size_t offset = pos % bit_size<uint32_t>();
+
+    if (offset == 0) {
+        uint32_t word = gorilla_data_word_load(&buf[index]);
+        *v = (nbits == bit_size<uint32_t>()) ?
+                    word :
+                    word & (((uint32_t) 1 << nbits) - 1);
+    } else {
+        const size_t remaining_bits = bit_size<uint32_t>() - offset;
+
+        // extract the lower part of the value
+        uint32_t word = gorilla_data_word_load(&buf[index]);
+        if (nbits < remaining_bits) {
+            *v = (word >> offset) & (((uint32_t) 1 << nbits) - 1);
+        } else {
+            *v = (word >> offset) & (((uint32_t) 1 << remaining_bits) - 1);
+            nbits -= remaining_bits;
+            word = gorilla_data_word_load(&buf[index + 1]);
+            *v |= (word & (((uint32_t) 1 << nbits) - 1)) << remaining_bits;
+        }
+    }
+}
+
+gorilla_writer_t gorilla_writer_init(gorilla_buffer_t *gbuf, size_t n)
+{
+    gorilla_writer_t gw = gorilla_writer_t {
+        .head_buffer = gbuf,
+        .last_buffer = NULL,
+        .prev_number = 0,
+        .prev_xor_lzc = 0,
+        .capacity = 0
+    };
+
+    gorilla_writer_add_buffer(&gw, gbuf, n);
+    return gw;
+}
+
+void gorilla_writer_add_buffer(gorilla_writer_t *gw, gorilla_buffer_t *gbuf, size_t n)
+{
+    gbuf->header.next = NULL;
+    gbuf->header.entries = 0;
+    gbuf->header.nbits = 0;
+
+    uint32_t capacity = gorilla_buffer_data_bits(n);
+
+    gw->prev_number = 0;
+    gw->prev_xor_lzc = 0;
+    gw->capacity = capacity;
+
+    // publishes the new buffer's header and the old buffer's final entries to
+    // readers that acquire-load next
+    if (gw->last_buffer)
+        __atomic_store_n(&gw->last_buffer->header.next, gbuf, __ATOMIC_RELEASE);
+
+    __atomic_store_n(&gw->last_buffer, gbuf, __ATOMIC_RELEASE);
+}
+
+uint32_t gorilla_writer_entries(const gorilla_writer_t *gw) {
+    uint32_t entries = 0;
+
+    const gorilla_buffer_t *curr_gbuf = __atomic_load_n(&gw->head_buffer, __ATOMIC_ACQUIRE);
+    do {
+        const gorilla_buffer_t *next_gbuf = __atomic_load_n(&curr_gbuf->header.next, __ATOMIC_ACQUIRE);
+
+        entries += __atomic_load_n(&curr_gbuf->header.entries, __ATOMIC_ACQUIRE);
+
+        curr_gbuf = next_gbuf;
+    } while (curr_gbuf);
+
+    return entries;
+}
+
+extern "C" {
+    ALWAYS_INLINE_ONLY bool gorilla_writer_write(gorilla_writer_t *gw, uint32_t number)
+    {
+        gorilla_header_t *hdr = &gw->last_buffer->header;
+        uint32_t *data = gw->last_buffer->data;
+
+        // this is the first number we are writing
+        if (hdr->entries == 0) {
+            if (hdr->nbits + bit_size<uint32_t>() >= gw->capacity)
+                return false;
+            bit_buffer_write(data, hdr->nbits, number, bit_size<uint32_t>());
+
+            __atomic_fetch_add(&hdr->nbits, bit_size<uint32_t>(), __ATOMIC_RELEASE);
+            __atomic_fetch_add(&hdr->entries, 1, __ATOMIC_RELEASE);
+            gw->prev_number = number;
+            return true;
+        }
+
+        // write true/false based on whether we got the same number or not.
+        if (number == gw->prev_number) {
+            if (hdr->nbits + 1 >= gw->capacity)
+                return false;
+
+            bit_buffer_write(data, hdr->nbits, static_cast<uint32_t>(1), 1);
+            __atomic_fetch_add(&hdr->nbits, 1, __ATOMIC_RELEASE);
+            __atomic_fetch_add(&hdr->entries, 1, __ATOMIC_RELEASE);
+            return true;
+        }
+
+        if (hdr->nbits + 1 >= gw->capacity)
+            return false;
+        bit_buffer_write(data, hdr->nbits, static_cast<uint32_t>(0), 1);
+        __atomic_fetch_add(&hdr->nbits, 1, __ATOMIC_RELEASE);
+
+        uint32_t xor_value = gw->prev_number ^ number;
+        uint32_t xor_lzc = (bit_size<uint32_t>() == 32) ? __builtin_clz(xor_value) : __builtin_clzll(xor_value);
+        uint32_t is_xor_lzc_same = (xor_lzc == gw->prev_xor_lzc) ? 1 : 0;
+
+        if (hdr->nbits + 1 >= gw->capacity)
+            return false;
+        bit_buffer_write(data, hdr->nbits, is_xor_lzc_same, 1);
+        __atomic_fetch_add(&hdr->nbits, 1, __ATOMIC_RELEASE);
+
+        if (!is_xor_lzc_same) {
+            size_t bits_needed = (bit_size<uint32_t>() == 32) ? 5 : 6;
+            if ((hdr->nbits + bits_needed) >= gw->capacity)
+                return false;
+            bit_buffer_write(data, hdr->nbits, xor_lzc, bits_needed);
+            __atomic_fetch_add(&hdr->nbits, bits_needed, __ATOMIC_RELEASE);
+        }
+
+        // write the bits of the XOR'd value without the LZC prefix
+        if (hdr->nbits + (bit_size<uint32_t>() - xor_lzc) >= gw->capacity)
+            return false;
+        bit_buffer_write(data, hdr->nbits, xor_value, bit_size<uint32_t>() - xor_lzc);
+        __atomic_fetch_add(&hdr->nbits, bit_size<uint32_t>() - xor_lzc, __ATOMIC_RELEASE);
+        __atomic_fetch_add(&hdr->entries, 1, __ATOMIC_RELEASE);
+
+        gw->prev_number = number;
+        gw->prev_xor_lzc = xor_lzc;
+        return true;
+    }
+}
+
+gorilla_buffer_t *gorilla_writer_drop_head_buffer(gorilla_writer_t *gw) {
+    if (!gw->head_buffer)
+        return NULL;
+
+    gorilla_buffer_t *curr_head = gw->head_buffer;
+    gorilla_buffer_t *next_head = gw->head_buffer->header.next;
+    __atomic_store_n(&gw->head_buffer, next_head, __ATOMIC_RELEASE);
+    return curr_head;
+}
+
+uint32_t gorilla_writer_actual_nbytes(const gorilla_writer_t *gw)
+{
+    uint32_t nbytes = 0;
+
+    const gorilla_buffer_t *curr_gbuf = __atomic_load_n(&gw->head_buffer, __ATOMIC_ACQUIRE);
+    do {
+        const gorilla_buffer_t *next_gbuf = __atomic_load_n(&curr_gbuf->header.next, __ATOMIC_ACQUIRE);
+
+        nbytes += RRDENG_GORILLA_32BIT_BUFFER_SIZE;
+
+        curr_gbuf = next_gbuf;
+    } while (curr_gbuf);
+
+    return nbytes;
+}
+
+uint32_t gorilla_writer_optimal_nbytes(const gorilla_writer_t *gw)
+{
+    uint32_t nbytes = 0;
+
+    const gorilla_buffer_t *curr_gbuf = __atomic_load_n(&gw->head_buffer, __ATOMIC_ACQUIRE);
+    do {
+        const gorilla_buffer_t *next_gbuf = __atomic_load_n(&curr_gbuf->header.next, __ATOMIC_ACQUIRE);
+
+        if(next_gbuf)
+            nbytes += RRDENG_GORILLA_32BIT_BUFFER_SIZE;
+        else
+            nbytes += gorilla_buffer_nbytes(__atomic_load_n(&curr_gbuf->header.nbits, __ATOMIC_ACQUIRE));
+
+        curr_gbuf = next_gbuf;
+    } while (curr_gbuf);
+
+    return nbytes;
+}
+
+bool gorilla_writer_serialize(const gorilla_writer_t *gw, uint8_t *dst, uint32_t dst_size) {
+    const gorilla_buffer_t *curr_gbuf = gw->head_buffer;
+
+    do {
+        const gorilla_buffer_t *next_gbuf = curr_gbuf->header.next;
+
+        size_t bytes = RRDENG_GORILLA_32BIT_BUFFER_SIZE;
+        if (bytes > dst_size)
+            return false;   
+
+        memcpy(dst, curr_gbuf, bytes);
+        dst += bytes;
+        dst_size -= bytes;
+
+        curr_gbuf = next_gbuf;
+    } while (curr_gbuf);
+
+    return true;
+}
+
+bool gorilla_buffer_patch(gorilla_buffer_t *gbuf, size_t nbuffers, uint32_t *entries) {
+    gorilla_buffer_t *curr_gbuf = gbuf;
+    uint32_t n = curr_gbuf->header.entries;
+    size_t buffers = 1;
+
+    if(unlikely(!gorilla_disk_buffer_has_valid_nbits(curr_gbuf)))
+        return false;
+
+    while (curr_gbuf->header.next) {
+        if(unlikely(buffers == nbuffers))
+            return false;
+
+        auto *buf = static_cast<unsigned char *>(static_cast<void *>(curr_gbuf));
+        auto *next_gbuf = static_cast<gorilla_buffer_t *>(static_cast<void *>(buf + RRDENG_GORILLA_32BIT_BUFFER_SIZE));
+
+        assert(((uintptr_t) (next_gbuf) % sizeof(uintptr_t)) == 0 &&
+               "Gorilla buffer not aligned to uintptr_t");
+
+        curr_gbuf->header.next = next_gbuf;
+        curr_gbuf = curr_gbuf->header.next;
+        buffers++;
+
+        if(unlikely(!gorilla_disk_buffer_has_valid_nbits(curr_gbuf)))
+            return false;
+
+        n += curr_gbuf->header.entries;
+    }
+
+    *entries = n;
+    return true;
+}
+
+gorilla_reader_t gorilla_writer_get_reader(const gorilla_writer_t *gw)
+{
+    const gorilla_buffer_t *buffer = __atomic_load_n(&gw->head_buffer, __ATOMIC_ACQUIRE);
+
+    uint32_t entries = __atomic_load_n(&buffer->header.entries, __ATOMIC_ACQUIRE);
+    uint32_t capacity = __atomic_load_n(&buffer->header.nbits, __ATOMIC_ACQUIRE);
+
+    return gorilla_reader_t {
+        .buffer = buffer,
+        .entries = entries,
+        .index = 0,
+        .capacity = capacity,
+        .position = 0,
+        .prev_number = 0,
+        .prev_xor_lzc = 0,
+        .prev_xor = 0,
+    };
+}
+
+gorilla_reader_t gorilla_reader_init(gorilla_buffer_t *gbuf)
+{
+    uint32_t entries = __atomic_load_n(&gbuf->header.entries, __ATOMIC_ACQUIRE);
+    uint32_t capacity = __atomic_load_n(&gbuf->header.nbits, __ATOMIC_ACQUIRE);
+
+    return gorilla_reader_t {
+        .buffer = gbuf,
+        .entries = entries,
+        .index = 0,
+        .capacity = capacity,
+        .position = 0,
+        .prev_number = 0,
+        .prev_xor_lzc = 0,
+        .prev_xor = 0,
+    };
+}
+
+#ifdef NETDATA_INTERNAL_CHECKS
+// -W unittest only: runs inside a reader that ran out of entries, between its
+// reload of the buffer's entries and its load of the next buffer
+static void (*gorilla_reader_unittest_hook)(void) = nullptr;
+
+static void gorilla_reader_unittest_pause(void)
+{
+    void (*hook)(void) = __atomic_load_n(&gorilla_reader_unittest_hook, __ATOMIC_RELAXED);
+    if (unlikely(hook))
+        hook();
+}
+#endif
+
+static bool gorilla_reader_read_bits(gorilla_reader_t *gr, const uint32_t *data, uint32_t *number, size_t nbits)
+{
+    if (unlikely(gr->position > gr->capacity || nbits > gr->capacity - gr->position))
+        return false;
+
+    bit_buffer_read(data, gr->position, number, nbits);
+    gr->position += nbits;
+    return true;
+}
+
+extern "C" {
+    ALWAYS_INLINE_ONLY bool gorilla_reader_read(gorilla_reader_t *gr, uint32_t *number)
+    {
+        const uint32_t *data = gr->buffer->data;
+
+        while (gr->index + 1 > gr->entries) {
+            // We don't have any more entries to return. However, the writer
+            // might have updated the buffer's entries. We need to check once
+            // more in case more elements were added.
+            gr->entries = __atomic_load_n(&gr->buffer->header.entries, __ATOMIC_ACQUIRE);
+            gr->capacity = __atomic_load_n(&gr->buffer->header.nbits, __ATOMIC_ACQUIRE);
+
+            // if the reader's current buffer has not been updated, we need to
+            // check if it has a pointer to a next buffer.
+            if (gr->index + 1 > gr->entries) {
+#ifdef NETDATA_INTERNAL_CHECKS
+                gorilla_reader_unittest_pause();
+#endif
+                gorilla_buffer_t *next_buffer = __atomic_load_n(&gr->buffer->header.next, __ATOMIC_ACQUIRE);
+
+                if (!next_buffer)
+                    return false;
+
+                // The writer appends the last values of this buffer before it
+                // links the next one, and they may have landed after the loads
+                // above: read this buffer's entries again before leaving it.
+                gr->entries = __atomic_load_n(&gr->buffer->header.entries, __ATOMIC_ACQUIRE);
+                gr->capacity = __atomic_load_n(&gr->buffer->header.nbits, __ATOMIC_ACQUIRE);
+                if (gr->index + 1 <= gr->entries)
+                    break;
+
+                *gr = gorilla_reader_init(next_buffer);
+                data = gr->buffer->data;
+            }
+            else
+                break;
+        }
+
+        // read the first number
+        if (gr->index == 0) {
+            if (unlikely(!gorilla_reader_read_bits(gr, data, number, bit_size<uint32_t>())))
+                return false;
+            gr->index++;
+            gr->prev_number = *number;
+            return true;
+        }
+
+        // process same-number bit
+        uint32_t is_same_number;
+        if (unlikely(!gorilla_reader_read_bits(gr, data, &is_same_number, 1)))
+            return false;
+
+        if (is_same_number) {
+            *number = gr->prev_number;
+            gr->index++;
+            return true;
+        }
+
+        // proceess same-xor-lzc bit
+        uint32_t xor_lzc = gr->prev_xor_lzc;
+
+        uint32_t same_xor_lzc;
+        if (unlikely(!gorilla_reader_read_bits(gr, data, &same_xor_lzc, 1)))
+            return false;
+
+        if (!same_xor_lzc) {
+            size_t xor_lzc_bits = (bit_size<uint32_t>() == 32) ? 5 : 6;
+            if (unlikely(!gorilla_reader_read_bits(gr, data, &xor_lzc, xor_lzc_bits)))
+                return false;
+        }
+
+        // process the non-lzc suffix
+        uint32_t xor_value = 0;
+        if (unlikely(!gorilla_reader_read_bits(gr, data, &xor_value, bit_size<uint32_t>() - xor_lzc)))
+            return false;
+
+        *number = (gr->prev_number ^ xor_value);
+
+        gr->index++;
+        gr->prev_number = *number;
+        gr->prev_xor_lzc = xor_lzc;
+        gr->prev_xor = xor_value;
+
+        return true;
+    }
+}
+
+extern "C" {
+struct aral;
+void aral_unmark_allocation(struct aral *ar, void *ptr);
+}
+
+void gorilla_writer_aral_unmark(const gorilla_writer_t *gw, struct aral *ar)
+{
+    const gorilla_buffer_t *curr_gbuf = __atomic_load_n(&gw->head_buffer, __ATOMIC_ACQUIRE);
+    while (curr_gbuf) {
+        const gorilla_buffer_t *next_gbuf = __atomic_load_n(&curr_gbuf->header.next, __ATOMIC_ACQUIRE);
+
+        aral_unmark_allocation(ar, const_cast<void*>(static_cast<const void*>(curr_gbuf)));
+
+        curr_gbuf = next_gbuf;
+    }
+}
+
+/*
+ * -W unittest: a reader of a hot page must not skip the values the writer
+ * appends to a buffer right before it links the next one.
+ */
+
+#include <memory>
+#include <new>
+#include <utility>
+#include <vector>
+
+namespace {
+
+struct gorilla_unittest_buffer_delete {
+    void operator()(gorilla_buffer_t *p) const { ::operator delete(p); }
+};
+
+struct gorilla_unittest_hot_page {
+    static constexpr size_t slots = 8; // tiny buffers, so the writer links new ones often
+
+    // zeroed raw buffers, as the dbengine allocates them
+    std::vector<std::unique_ptr<gorilla_buffer_t, gorilla_unittest_buffer_delete>> storage;
+    std::vector<uint32_t> written;
+    gorilla_writer_t gw{};
+    uint32_t next_value = 1000;
+
+    gorilla_buffer_t *new_buffer() {
+        size_t bytes = slots * sizeof(uint32_t);
+        std::unique_ptr<gorilla_buffer_t, gorilla_unittest_buffer_delete> buf(
+            static_cast<gorilla_buffer_t *>(::operator new(bytes)));
+        std::memset(buf.get(), 0, bytes);
+        storage.push_back(std::move(buf));
+        return storage.back().get();
+    }
+
+    // as pgd_append_point() does: a full buffer makes the write fail, then link a new one
+    void write_one() {
+        uint32_t v = next_value;
+        next_value = next_value * 2654435761u + 1;
+        if (!gorilla_writer_write(&gw, v)) {
+            gorilla_writer_add_buffer(&gw, new_buffer(), slots);
+            gorilla_writer_write(&gw, v);
+        }
+        written.push_back(v);
+    }
+
+    // fill the current buffer and link the next one
+    void write_until_new_buffer() {
+        size_t buffers = storage.size();
+        while (storage.size() == buffers)
+            write_one();
+    }
+};
+
+gorilla_unittest_hot_page *gorilla_unittest_page = nullptr;
+
+#ifdef NETDATA_INTERNAL_CHECKS
+void gorilla_unittest_writer_in_window(void) {
+    __atomic_store_n(&gorilla_reader_unittest_hook, (void (*)(void)) nullptr, __ATOMIC_RELAXED);
+    gorilla_unittest_page->write_until_new_buffer();
+}
+#endif
+
+} // namespace
+
+extern "C" int gorilla_unittest(void)
+{
+    gorilla_unittest_hot_page page;
+    gorilla_unittest_page = &page;
+    page.gw = gorilla_writer_init(page.new_buffer(), gorilla_unittest_hot_page::slots);
+    page.write_one();
+
+    gorilla_reader_t gr = gorilla_writer_get_reader(&page.gw);
+    std::vector<uint32_t> got;
+    uint32_t value;
+
+    for (int round = 0; round < 50; round++) {
+        // drain what is there, so the next read reaches the end of the buffer
+        while (gorilla_reader_read(&gr, &value))
+            got.push_back(value);
+
+#ifdef NETDATA_INTERNAL_CHECKS
+        // the writer acts between the reader's entries reload and its next load
+        __atomic_store_n(&gorilla_reader_unittest_hook, &gorilla_unittest_writer_in_window, __ATOMIC_RELAXED);
+#else
+        page.write_until_new_buffer();
+#endif
+    }
+    while (gorilla_reader_read(&gr, &value))
+        got.push_back(value);
+
+#ifdef NETDATA_INTERNAL_CHECKS
+    __atomic_store_n(&gorilla_reader_unittest_hook, (void (*)(void)) nullptr, __ATOMIC_RELAXED);
+#endif
+    gorilla_unittest_page = nullptr;
+
+    size_t same = 0;
+    while (same < got.size() && same < page.written.size() && got[same] == page.written[same])
+        same++;
+
+    bool ok = got.size() == page.written.size() && same == got.size();
+    fprintf(stderr, "gorilla: hot page reader across %zu buffers: wrote %zu values, read %zu, first mismatch at %zu: %s\n",
+            page.storage.size(), page.written.size(), got.size(), same, ok ? "OK" : "FAILED");
+
+    return ok ? 0 : 1;
+}
+
+/*
+ * Internal code used for fuzzing the library
+*/
+
+#ifdef ENABLE_FUZZER
+
+#include <vector>
+
+template<typename Word>
+static std::vector<Word> random_vector(const uint8_t *data, size_t size) {
+    std::vector<Word> V;
+
+    V.reserve(1024);
+
+    while (size >= sizeof(Word)) {
+        size -= sizeof(Word);
+
+        Word w;
+        memcpy(&w, &data[size], sizeof(Word));
+        V.push_back(w);
+    }
+
+    return V;
+}
+
+class Storage {
+public:
+    gorilla_buffer_t *alloc_buffer(size_t words) {
+        uint32_t *new_buffer = new uint32_t[words]();
+        assert(((((uintptr_t) new_buffer) % 8u) == 0) && "Unaligned buffer...");
+        Buffers.push_back(new_buffer);
+        return reinterpret_cast<gorilla_buffer_t *>(new_buffer);
+    }
+
+    void free_buffers() {
+        for (uint32_t *buffer : Buffers) {
+            delete[] buffer;
+        }
+    }
+    
+private:
+    std::vector<uint32_t *> Buffers;
+};
+
+static void fuzz_disk_buffer_patch(const uint8_t *data, size_t size) {
+    if (size == 0)
+        return;
+
+    const size_t buffer_size = RRDENG_GORILLA_32BIT_BUFFER_SIZE;
+    if (size > SIZE_MAX - (buffer_size - 1))
+        return;
+
+    const size_t disk_size = ((size + buffer_size - 1) / buffer_size) * buffer_size;
+    const size_t nbuffers = disk_size / buffer_size;
+    const size_t words = disk_size / sizeof(uint32_t);
+
+    Storage S;
+    gorilla_buffer_t *disk_buffer = S.alloc_buffer(words);
+    memcpy(disk_buffer, data, size);
+
+    uint32_t entries = 0;
+    if (gorilla_buffer_patch(disk_buffer, nbuffers, &entries)) {
+        gorilla_reader_t gr = gorilla_reader_init(disk_buffer);
+
+        // entries is fuzzer-controlled, so keep this path bounded.
+        constexpr uint32_t max_reads = 16384;
+        if (entries > max_reads)
+            entries = max_reads;
+
+        for (uint32_t i = 0; i != entries; i++) {
+            uint32_t number = 0;
+            if (!gorilla_reader_read(&gr, &number))
+                break;
+        }
+    }
+
+    S.free_buffers();
+}
+
+extern "C" int LLVMFuzzerTestOneInput(const uint8_t *Data, size_t Size) {
+    fuzz_disk_buffer_patch(Data, Size);
+
+    if (Size < 4)
+        return 0;
+
+    std::vector<uint32_t> RandomData = random_vector<uint32_t>(Data, Size);
+
+    Storage S;
+    size_t words_per_buffer = 8;
+
+    /*
+     * write data
+    */
+    gorilla_buffer_t *first_buffer = S.alloc_buffer(words_per_buffer);
+    gorilla_writer_t gw = gorilla_writer_init(first_buffer, words_per_buffer);
+
+    for (size_t i = 0; i != RandomData.size(); i++) {
+        bool ok = gorilla_writer_write(&gw, RandomData[i]);
+        if (ok)
+            continue;
+
+        // add new buffer
+        gorilla_buffer_t *buffer = S.alloc_buffer(words_per_buffer);
+        gorilla_writer_add_buffer(&gw, buffer, words_per_buffer);
+
+        ok = gorilla_writer_write(&gw, RandomData[i]);
+        assert(ok && "Could not write data to new buffer!!!");
+    }
+
+
+    /*
+     * read data
+    */
+    gorilla_reader_t gr = gorilla_writer_get_reader(&gw);
+
+    for (size_t i = 0; i != RandomData.size(); i++) {
+        uint32_t number = 0;
+        bool ok = gorilla_reader_read(&gr, &number);
+        assert(ok && "Failed to read number from gorilla buffer");
+
+        assert((number == RandomData[i])
+                && "Read wrong number from gorilla buffer");
+    }
+
+    S.free_buffers();
+    return 0;
+}
+
+#endif /* ENABLE_FUZZER */
+
+#ifdef ENABLE_BENCHMARK
+
+#include <benchmark/benchmark.h>
+#include <random>
+
+static size_t NumItems = 1024;
+
+static void BM_EncodeU32Numbers(benchmark::State& state) {
+    std::random_device rd;
+    std::mt19937 mt(rd());
+    std::uniform_int_distribution<uint32_t> dist(0x0, 0x0000FFFF);
+
+    std::vector<uint32_t> RandomData;
+    for (size_t idx = 0; idx != NumItems; idx++) {
+        RandomData.push_back(dist(mt));
+    }
+    std::vector<uint32_t> EncodedData(10 * RandomData.capacity(), 0);
+
+    for (auto _ : state) {
+        gorilla_writer_t gw = gorilla_writer_init(
+            reinterpret_cast<gorilla_buffer_t *>(EncodedData.data()),
+            EncodedData.size());
+
+        for (size_t i = 0; i != RandomData.size(); i++)
+            benchmark::DoNotOptimize(gorilla_writer_write(&gw, RandomData[i]));
+
+        benchmark::ClobberMemory();
+    }
+
+    state.SetItemsProcessed(NumItems * state.iterations());
+    state.SetBytesProcessed(NumItems * state.iterations() * sizeof(uint32_t));
+}
+BENCHMARK(BM_EncodeU32Numbers)->ThreadRange(1, 16)->UseRealTime();
+
+static void BM_DecodeU32Numbers(benchmark::State& state) {
+    std::random_device rd;
+    std::mt19937 mt(rd());
+    std::uniform_int_distribution<uint32_t> dist(0x0, 0xFFFFFFFF);
+
+    std::vector<uint32_t> RandomData;
+    for (size_t idx = 0; idx != NumItems; idx++) {
+        RandomData.push_back(dist(mt));
+    }
+    std::vector<uint32_t> EncodedData(10 * RandomData.capacity(), 0);
+    std::vector<uint32_t> DecodedData(10 * RandomData.capacity(), 0);
+
+    gorilla_writer_t gw = gorilla_writer_init(
+        reinterpret_cast<gorilla_buffer_t *>(EncodedData.data()),
+        EncodedData.size());
+
+    for (size_t i = 0; i != RandomData.size(); i++)
+        gorilla_writer_write(&gw, RandomData[i]);
+
+    for (auto _ : state) {
+        gorilla_reader_t gr = gorilla_reader_init(reinterpret_cast<gorilla_buffer_t *>(EncodedData.data()));
+
+        for (size_t i = 0; i != RandomData.size(); i++) {
+            uint32_t number = 0;
+            benchmark::DoNotOptimize(gorilla_reader_read(&gr, &number));
+        }
+
+        benchmark::ClobberMemory();
+    }
+
+    state.SetItemsProcessed(NumItems * state.iterations());
+    state.SetBytesProcessed(NumItems * state.iterations() * sizeof(uint32_t));
+}
+BENCHMARK(BM_DecodeU32Numbers)->ThreadRange(1, 16)->UseRealTime();
+
+#endif /* ENABLE_BENCHMARK */

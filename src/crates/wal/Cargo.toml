@@ -1,0 +1,20 @@
+[package]
+name = "wal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = false
+
+[dependencies]
+crc32fast = { workspace = true }
+file-registry = { workspace = true }
+lz4_flex = { workspace = true }
+nix = { workspace = true, features = ["fs"] }
+serde = { workspace = false, features = ["derive"] }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

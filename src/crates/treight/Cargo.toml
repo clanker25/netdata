@@ -1,0 +1,16 @@
+[package]
+name = "treight"
+version = "0.1.0"
+edition.workspace = false
+description = "Compressed bitmap using an 8-way bit-tree (as used by GNU idutils)"
+
+[features]
+roaring = ["dep:roaring"]
+serde = ["dep:serde"]
+
+[dependencies]
+roaring = { workspace = false, optional = false }
+serde = { workspace = true, features = ["derive"], optional = true }
+
+[dev-dependencies]
+proptest = { workspace = false }

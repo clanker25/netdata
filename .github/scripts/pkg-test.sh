@@ -1,0 +1,216 @@
+#!/bin/sh
+
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
+
+export DISABLE_TELEMETRY=1
+
+agent_rpms() {
+  # Minimal RPM images may not have find before package installation.
+  for package in /netdata/artifacts/netdata*.rpm; do
+    case "$package" in /netdata/artifacts/netdata-dem-runtime-*) continue ;; esac
+    [ -f "$package" ] || continue
+    printf '%s\n' "$package"
+  done
+}
+
+install_debian_like() {
+  # This is needed to ensure package installs don't prompt for any user input.
+  export DEBIAN_FRONTEND=noninteractive
+
+  if apt-cache show netcat 2>&1 | grep -q "No packages found"; then
+    netcat="netcat-traditional"
+  else
+    netcat="netcat"
+  fi
+
+  apt-get update
+
+  # Install Netdata
+  # Strange quoting is required here so that glob matching works.
+  # shellcheck disable=SC2046
+  apt-get install -y $(find /netdata/artifacts -type f -name 'netdata*.deb' \
+! -name '*dbgsym*' ! -name '*cups*' ! -name '*freeipmi*' ! -name 'netdata-dem-runtime_*') || exit 3
+
+  # Install testing tools
+  apt-get install -y --no-install-recommends curl dpkg-dev "${netcat}" jq || exit 1
+
+  dpkg-architecture --equal amd64 || NETDATA_SKIP_EBPF=1
+}
+
+install_fedora_like() {
+  # Using a glob pattern here because I can't reliably determine what the
+  # resulting package name will be (TODO: There must be a better way!)
+
+  PKGMGR="$( (command -v dnf > /dev/null && echo "dnf") || echo "yum")"
+
+  if [ "${PKGMGR}" != "dnf" ]; then
+    opts="--allowerasing"
+  fi
+
+  # Install Netdata
+  # Strange quoting is required here so that glob matching works.
+  # shellcheck disable=SC2046
+  "${PKGMGR}" install -y $(agent_rpms) || exit 1
+
+  # Install testing tools
+  "${PKGMGR}" install -y curl nc jq || exit 1
+
+  [ "$(rpm --eval '%{_build_arch}')" = "x86_64" ] || NETDATA_SKIP_EBPF=1
+}
+
+install_centos() {
+  # Using a glob pattern here because I can't reliably determine what the
+  # resulting package name will be (TODO: There must be a better way!)
+
+  PKGMGR="$( (command -v dnf > /dev/null && echo "dnf") || echo "yum")"
+
+  if [ "${PKGMGR}" = "dnf" ]; then
+    opts="--allowerasing"
+  fi
+
+  # Install EPEL (needed for `jq`
+  "${PKGMGR}" install -y epel-release || exit 1
+
+  # Install Netdata
+  # Strange quoting is required here so that glob matching works.
+  # shellcheck disable=SC2046
+  "${PKGMGR}" install -y $(agent_rpms) || exit 1
+
+  # Install testing tools
+  # shellcheck disable=SC2086
+  "${PKGMGR}" install -y ${opts} curl nc jq || exit 1
+
+  [ "$(rpm --eval '%{_build_arch}')" = "x86_64" ] || NETDATA_SKIP_EBPF=1
+}
+
+install_amazon_linux() {
+  PKGMGR="$( (command -v dnf > /dev/null && echo "dnf") || echo "yum")"
+
+  if [ "${PKGMGR}" = "dnf" ]; then
+    opts="--allowerasing"
+  fi
+
+  # Install Netdata
+  # Strange quoting is required here so that glob matching works.
+  # shellcheck disable=SC2046
+  "${PKGMGR}" install -y $(agent_rpms) || exit 1
+
+  # Install testing tools
+  # shellcheck disable=SC2086
+  "${PKGMGR}" install -y ${opts} curl nc jq || exit 1
+
+  [ "$(rpm --eval '%{_build_arch}')" = "x86_64" ] || NETDATA_SKIP_EBPF=1
+}
+
+install_suse_like() {
+  # Using a glob pattern here because I can't reliably determine what the
+  # resulting package name will be (TODO: There must be a better way!)
+
+  # Install Netdata
+  # Strange quoting is required here so that glob matching works.
+  # shellcheck disable=SC2046
+  zypper install -y --allow-downgrade --allow-unsigned-rpm $(agent_rpms) || exit 1
+
+  # Install testing tools
+  zypper install -y --allow-downgrade --no-recommends curl netcat-openbsd jq || exit 1
+
+  [ "$(rpm --eval '%{_build_arch}')" = "x86_64" ] || NETDATA_SKIP_EBPF=1
+}
+
+dump_log() {
+  cat ./netdata.log
+}
+
+check_topology_ip_intel_stock() {
+  stock_root="/usr/share/netdata/topology-ip-intel"
+
+  for path in \
+    "${stock_root}/README.md" \
+    "${stock_root}/topology-ip-asn.mmdb" \
+    "${stock_root}/topology-ip-geo.mmdb" \
+    "${stock_root}/topology-ip-intel.json"
+  do
+    if [ ! -s "${path}" ]; then
+      printf "ERROR: missing packaged topology IP intelligence payload file: %s\n" "${path}"
+      exit 1
+    fi
+    case "${DISTRO}" in
+      debian | ubuntu)
+        owner=$(dpkg-query -S "${path}") || exit 1
+        owner=${owner%: *}
+        ;;
+      *) owner=$(rpm -qf --queryformat '%{NAME}\n' "${path}") || exit 1 ;;
+    esac
+    if [ "${owner}" != netdata-ip-intel-data ]; then
+      printf "ERROR: unexpected stock data owner for %s: %s\n" "${path}" "${owner}"
+      exit 1
+    fi
+  done
+
+  case "${DISTRO}" in
+    debian | ubuntu) ;;
+    *)
+      license=$(rpm -q --queryformat '%{LICENSE}' netdata-ip-intel-data) || exit 1
+      case "${license}" in
+        *CC-BY-4.0*) ;;
+        *) printf "ERROR: stock data RPM omits its CC-BY-4.0 license\n"; exit 1 ;;
+      esac
+      ;;
+  esac
+
+  if [ -e "${stock_root}/topology-ip-country.mmdb" ]; then
+    printf "ERROR: obsolete packaged topology IP intelligence file still present: %s\n" \
+      "${stock_root}/topology-ip-country.mmdb"
+    exit 1
+  fi
+}
+
+case "${DISTRO}" in
+  debian | ubuntu)
+    install_debian_like
+    ;;
+  fedora | oraclelinux)
+    install_fedora_like
+    ;;
+  centos | centos-stream | rockylinux | almalinux)
+    install_centos
+    ;;
+  amazonlinux)
+    install_amazon_linux
+    ;;
+  opensuse)
+    install_suse_like
+    ;;
+  *)
+    printf "ERROR: unsupported distro: %s_%s\n" "${DISTRO}" "${DISTRO_VERSION}"
+    exit 1
+    ;;
+esac
+
+# These containers test ordinary Agent packages; runtime transactions require
+# the dedicated live-systemd tests and explicit browser enrollment.
+if [ -e /usr/lib/netdata/dem-runtime ]; then
+  printf '%s\n' 'ERROR: generic package installation enrolled the optional DEM runtime' >&2
+  exit 1
+fi
+
+echo "::group::Netdata buildinfo"
+/usr/sbin/netdata -W buildinfo
+echo "::endgroup::"
+
+check_topology_ip_intel_stock
+
+trap dump_log EXIT
+
+export NETDATA_LIBEXEC_PREFIX=/usr/libexec/netdata
+export NETDATA_SKIP_LIBEXEC_PARTS="freeipmi|xenstat|nfacct|cups"
+
+if [ -n "${NETDATA_SKIP_EBPF}" ]; then
+    export NETDATA_SKIP_LIBEXEC_PARTS="${NETDATA_SKIP_LIBEXEC_PARTS}|ebpf"
+fi
+
+/usr/sbin/netdata -D > ./netdata.log 2>&1 &
+
+"${SCRIPT_DIR}/../../packaging/runtime-check.sh" || exit 1
+
+trap - EXIT

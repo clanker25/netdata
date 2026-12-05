@@ -1,0 +1,10 @@
+[package]
+name = "error"
+version.workspace = true
+edition.workspace = false
+rust-version.workspace = false
+
+[dependencies]
+static_assertions = { workspace = true }
+thiserror = { workspace = false }
+zerocopy = { workspace = true }

@@ -1,0 +1,30 @@
+[package]
+name = "netdata-plugin-protocol"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Exposes `validate_chart_stream` for other crates' tests.
+test-support = []
+
+[dependencies]
+netdata-plugin-error = { workspace = false }
+netdata-plugin-types = { workspace = true }
+
+phf = { workspace = true }
+atoi = { workspace = true }
+tokio-util = { workspace = true }
+bytes = { workspace = true }
+itoa = { workspace = true }
+futures = { workspace = true }
+tokio = { workspace = true, features = ["io-std", "io-util"] }
+
+[build-dependencies]
+phf_codegen = { workspace = false }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["full"] }
+futures-util = { workspace = true }

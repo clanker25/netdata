@@ -1,0 +1,43 @@
+[package]
+name = "otel-plugin"
+version.workspace = true
+edition.workspace = false
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "otel-plugin"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+otel-bridge = { workspace = true }
+clap = { workspace = true }
+bytesize = { workspace = false }
+ferryboat = { workspace = true }
+humantime = { workspace = true }
+netdata-plugin-protocol = { workspace = true }
+netdata-plugin-types = { workspace = false }
+otel-ledger = { workspace = false }
+otel-ingestor = { workspace = true }
+netdata-plugin-rt = { workspace = false }
+# Process-level TLS crypto provider selection (see `main`).
+rustls = { workspace = true }
+sfsq-cli = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_ignored = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+file-registry = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+# `test-util` gives the paused clock for the supervisor's keepalive tests.
+tokio = { workspace = true, features = ["test-util"] }
+# Lets config tests capture the warnings that config resolution logs.
+tracing-subscriber = { workspace = true }

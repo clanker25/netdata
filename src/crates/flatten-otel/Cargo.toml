@@ -1,0 +1,14 @@
+[package]
+name = "flatten-otel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = false
+
+[dependencies]
+base64 = { workspace = true }
+opentelemetry-proto = { workspace = true, features = ["metrics", "with-serde"] }
+flatten-serde-json = { workspace = false }
+serde_json = { workspace = false }
