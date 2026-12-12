@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"fmt"
+	"time"
+
+	"github.com/netdata/netdata/go/plugins/pkg/confopt"
+	"github.com/netdata/netdata/go/plugins/pkg/funcapi"
+	"github.com/netdata/netdata/go/plugins/pkg/matcher"
+	"github.com/netdata/netdata/go/plugins/pkg/metrix"
+	"github.com/netdata/netdata/go/plugins/plugin/framework/collectorapi"
+	"github.com/netdata/netdata/go/plugins/plugin/go.d/collector/postgres/pgfunc"
+	"github.com/netdata/netdata/go/plugins/plugin/go.d/pkg/cloudauth"
+)
+
+//go:embed "config_schema.json"
+var configSchema string
+
+//go:embed "charts.yaml"
+var chartTemplateYAML string
+
+// Creator registers the postgres collector. Every job writes plan history to history, and the Plan History Function
+// reads it.
+func Creator(history *PlanHistory) collectorapi.Creator {
+	if history == nil {
+		panic("postgres Creator requires a non-nil plan history")
+	}
+	return collectorapi.Creator{
+		JobConfigSchema: configSchema,
+		CreateV2: func() collectorapi.CollectorV2 {
+			c := New()
+			c.planHistory = history
+			return c
+		},
+		Config:          func() any { return &Config{} },
+		SharedFunctions: pgfunc.Methods,
+		AgentFunctions: func() []funcapi.FunctionConfig {
+			return []funcapi.FunctionConfig{pgfunc.PlanHistoryFunctionConfig(history.Available)}
+		},
+		MethodHandler: func(job collectorapi.RuntimeJob) funcapi.MethodHandler {
+			if job == nil { // Agent Functions run without a job.
+				return pgfunc.NewPlanHistoryHandler(history.root)
+			}
+			return functionHandler(job)
+		},
+	}
+}
+
+func functionHandler(job collectorapi.RuntimeJob) funcapi.MethodHandler {
+	c, ok := job.Collector().(*Collector)
+	if !ok {
+		return nil
+	}
+	return c.funcRouter
+}
+
+func New() *Collector {
+	store := metrix.NewCollectorStore()
+	meter := store.Write().SnapshotMeter("")
+	return &Collector{
+		Config: Config{
+			Timeout:            confopt.Duration(time.Second * 2),
+			DSN:                "postgres://postgres:postgres@127.0.0.1:5432/postgres",
+			XactTimeHistogram:  []float64{.1, .5, 1, 2.5, 5, 10},
+			QueryTimeHistogram: []float64{.1, .5, 1, 2.5, 5, 10},
+			// charts: 23 per table, 4 per index.
+			// https://discord.com/channels/847502280503590932/1022693928874549368
+			MaxDBTables:   50,
+			MaxDBIndexes:  250,
+			MaxStatements: 10,
+			Functions: pgfunc.FunctionsConfig{
+				TopQueries: pgfunc.TopQueriesConfig{
+					Limit: 500,
+				},
+			},
+		},
+		store:         store,
+		meter:         meter,
+		serverInst:    newServerInstruments(meter),
+		stmtInst:      newStatementInstruments(meter),
+		stmts:         newStatementStats(),
+		queries:       newQueryStatus(),
+		now:           time.Now,
+		functionConns: functionConns{turn: make(chan struct{}, 1)},
+		secondaryDBs:  make(map[string]*secondaryDB),
+		mx: &collectedMetrics{
+			dbs:       make(map[string]*dbMetrics),
+			indexes:   make(map[indexKey]*indexMetrics),
+			tables:    make(map[tableKey]*tableMetrics),
+			replApps:  make(map[string]*replStandbyAppMetrics),
+			replSlots: make(map[string]*replSlotMetrics),
+		},
+	}
+}
+
+type Collector struct {
+	collectorapi.Base
+	Config `yaml:",inline" json:""`
+
+	store      metrix.CollectorStore
+	meter      metrix.SnapshotMeter
+	serverInst *serverInstruments
+	stmtInst   *statementInstruments
+
+	// db serves metrics: collect opens it (a failed open or ping is retried next cycle) and keeps it until
+	// Cleanup. Functions get their connections through functionConns.
+	db            *sql.DB
+	functionConns functionConns
+	secondaryDBs  map[string]*secondaryDB
+	relations     map[*sql.DB]*databaseRelations
+
+	server          serverInfo
+	dbSelector      matcher.Matcher
+	slowQueriesTime time.Time
+
+	azureTokenProvider *cloudauth.TokenProvider
+
+	mx      *collectedMetrics
+	stmts   statementStats
+	queries queryStatus
+	now     func() time.Time
+
+	funcRouter funcapi.MethodHandler
+
+	// planHistory receives plan history events; nil in tests that construct the collector directly.
+	planHistory *PlanHistory
+	// capture is nil unless functions.query_plan.history turns plan capture on.
+	capture *planCaptureLoop
+}
+
+func (c *Collector) Configuration() any {
+	return c.Config
+}
+
+func (c *Collector) Init(context.Context) error {
+	if err := c.validateConfig(); err != nil {
+		return fmt.Errorf("config validation: %v", err)
+	}
+	if err := c.initCloudAuth(); err != nil {
+		return err
+	}
+
+	sr, err := c.initDBSelector()
+	if err != nil {
+		return fmt.Errorf("config validation: %v", err)
+	}
+	c.dbSelector = sr
+
+	c.mx.xactTimeHist = newRunningTimeHistogram(c.XactTimeHistogram)
+	c.mx.queryTimeHist = newRunningTimeHistogram(c.QueryTimeHistogram)
+
+	functionPool, err := c.newConnectionPool()
+	if err != nil {
+		return err
+	}
+	c.functionConns.setPool(functionPool)
+
+	router := pgfunc.NewRouter(functionDeps{collector: c}, pgfunc.Config{
+		Functions: c.Functions,
+		Timeout:   c.Timeout.Duration(),
+	})
+	c.funcRouter = router
+	c.capture = c.initPlanCapture(router)
+
+	return nil
+}
+
+// Check runs a full collection without writing the metric store, so autodetection fails on the same errors as
+// collection does: the connection and the server facts must work, a collection query that fails on its own is
+// skipped. It skips the pg_stat_statements snapshot: the first Collect takes the baseline.
+func (c *Collector) Check(context.Context) error {
+	return c.collect()
+}
+
+func (c *Collector) Collect(context.Context) error {
+	if err := c.collect(); err != nil {
+		return err
+	}
+	c.collectStatements(c.now())
+	c.writeMetrics()
+	return nil
+}
+
+func (c *Collector) MetricStore() metrix.CollectorStore { return c.store }
+
+func (c *Collector) ChartTemplateYAML() string { return chartTemplateYAML }
+
+func (c *Collector) Cleanup(ctx context.Context) {
+	if c.funcRouter != nil {
+		c.funcRouter.Cleanup(ctx)
+	}
+	if err := c.functionConns.close(); err != nil {
+		c.Warningf("cleanup: error closing the PostgreSQL Function connection: %v", err)
+	}
+	if c.db == nil {
+		return
+	}
+	c.retireDatabaseRelations(c.db)
+	if err := c.db.Close(); err != nil {
+		c.Warningf("cleanup: error closing the primary PostgreSQL connection: %v", err)
+	}
+	c.db = nil
+
+	c.relations = nil
+	for dbname, conn := range c.secondaryDBs {
+		c.removeSecondaryDatabase(dbname, conn)
+	}
+}
+
+// Run captures plans for plan history when the job turns it on: one round after each statement ranking, away from
+// metrics collection. Without capture it only waits for shutdown.
+func (c *Collector) Run(ctx context.Context, ready func()) error {
+	ready()
+	if c.capture == nil {
+		<-ctx.Done()
+		return nil
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case stmts := <-c.capture.queue:
+			c.captureRound(ctx, stmts)
+		}
+	}
+}

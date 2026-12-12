@@ -1,0 +1,21 @@
+[package]
+name = "journal_file"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = false
+
+[dependencies]
+error = { workspace = true }
+window_manager = { workspace = true }
+memmap2 = { workspace = true }
+ruzstd = { workspace = false }
+lz4_flex = { workspace = true }
+lzma-rust2 = { workspace = false }
+siphasher = { workspace = true }
+hashers = { workspace = true }
+zerocopy = { workspace =  true }
+hex = { workspace = true }
+rand = { workspace = false }
+
+[dev-dependencies]
+tempfile = { workspace = true }

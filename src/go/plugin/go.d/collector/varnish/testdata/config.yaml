@@ -1,0 +1,4 @@
+update_every: 122
+timeout: 123.123
+instance_name: "ok"
+docker_container: "ok"

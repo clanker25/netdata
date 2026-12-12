@@ -1,0 +1,109 @@
+{
+  "jsonSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "UPS (NUT) collector configuration.",
+    "type": "object",
+    "properties": {
+      "address": {
+        "title": "Address",
+        "description": "Address of the NUT `upsd` daemon, as `host:port`.",
+        "type": "string",
+        "default": "127.0.0.1:3493"
+      },
+      "timeout": {
+        "title": "Timeout",
+        "description": "Connection and read/write timeout, in seconds.",
+        "type": "number",
+        "minimum": 0.5,
+        "default": 2
+      },
+      "username": {
+        "title": "Username",
+        "description": "User from `upsd.users` to identify as, set together with `password`. `upsd` serves UPS data without credentials, so both can stay empty.",
+        "type": "string"
+      },
+      "password": {
+        "title": "Password",
+        "description": "Password of the `username` user.",
+        "type": "string"
+      },
+      "update_every": {
+        "title": "Update every",
+        "description": "Data collection interval, in seconds.",
+        "type": "integer",
+        "minimum": 1,
+        "default": 1
+      },
+      "autodetection_retry": {
+        "title": "Detection retry",
+        "description": "How often to retry the initial connection when the job fails to start, in seconds. Zero disables retries.",
+        "type": "integer",
+        "minimum": 1,
+        "default": 0
+      },
+      "vnode": {
+        "title": "Virtual node",
+        "description": "Associates this job with a [Virtual Node](https://learn.netdata.cloud/docs/netdata-agent/configuration/organize-systems-metrics-and-alerts#virtual-nodes).",
+        "type": "string"
+      }
+    },
+    "required": [
+      "address"
+    ],
+    "dependencies": {
+      "username": [
+        "password"
+      ],
+      "password": [
+        "username"
+      ]
+    }
+  },
+  "uiSchema": {
+    "address": {
+      "ui:help": "`upsd` listens on the loopback address only until its `upsd.conf` has a `LISTEN` line, and then only on the listed addresses. To monitor a remote daemon, list both the loopback address and the address Netdata connects to, so local clients such as `upsmon` keep working."
+    },
+    "timeout": {
+      "ui:help": "Accepts decimals, for example `1.5`. The timeout includes resolving the host name."
+    },
+    "password": {
+      "ui:widget": "password"
+    },
+    "vnode": {
+      "ui:placeholder": "nut-server",
+      "ui:help": "Charts of this job appear under the Virtual Node instead of this host. Define the Virtual Node in `vnodes.conf` first, then enter its name here."
+    },
+    "ui:flavour": "tabs",
+    "ui:options": {
+      "tabs": [
+        {
+          "title": "Target",
+          "fields": [
+            "address",
+            "timeout"
+          ]
+        },
+        {
+          "title": "Auth",
+          "fields": [
+            "username",
+            "password"
+          ]
+        },
+        {
+          "title": "Collection",
+          "fields": [
+            "update_every",
+            "autodetection_retry"
+          ]
+        },
+        {
+          "title": "Virtual Node",
+          "fields": [
+            "vnode"
+          ]
+        }
+      ]
+    }
+  }
+}

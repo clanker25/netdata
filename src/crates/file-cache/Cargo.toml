@@ -1,0 +1,19 @@
+[package]
+name = "file-cache"
+version.workspace = false
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+file-registry = { workspace = false }
+thiserror = { workspace = true }
+tokio = { workspace = false }
+tokio-util = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
