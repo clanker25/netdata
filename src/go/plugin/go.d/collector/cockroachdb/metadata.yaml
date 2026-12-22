@@ -1,0 +1,1163 @@
+plugin_name: go.d.plugin
+modules:
+  - meta:
+      id: collector-go.d.plugin-cockroachdb
+      plugin_name: go.d.plugin
+      module_name: cockroachdb
+      monitored_instance:
+        name: CockroachDB
+        description: "Monitor CockroachDB nodes: SQL statements, transactions, storage capacity, replication, node liveness, CPU, memory, disk, and network."
+        link: https://www.cockroachlabs.com/
+        icon_filename: cockroachdb.svg
+        categories:
+          - data-collection.databases
+      keywords:
+        - cockroachdb
+        - cockroach
+        - crdb
+        - cockroach labs
+        - distributed sql
+        - newsql
+        - slow queries
+      related_resources:
+        integrations:
+          list: []
+      info_provided_to_referring_integrations:
+        description: ""
+    overview:
+      data_collection:
+        metrics_description: |
+          Monitor CockroachDB nodes: SQL statements, transactions, storage capacity, replication, node liveness, and host resources.
+
+          | Area | What you get |
+          |:---|:---|
+          | SQL | Connections, traffic, started and executed statements by type, errors, and distributed queries. |
+          | Transactions | Committed and aborted transactions, and restarts by reason. |
+          | Storage | Total, usable, and used capacity, the size of the data, and the block cache, compactions, and SSTables of the storage engine. |
+          | Replication | Unavailable, under-replicated, and over-replicated ranges, replicas, leaders, and leaseholders, and the load that CockroachDB uses to rebalance them. |
+          | Cluster health | Live nodes, node heartbeats, slow requests, and failures of background queues. |
+          | Process and host | CPU, memory, file descriptors, uptime, and the Go runtime of the process, and the disk and network traffic of its host. |
+
+          The **Top Queries** and **Running Queries** Functions list the SQL statements of the whole cluster.
+        method_description: |
+          Every data collection sends one HTTP request to the [Prometheus endpoint](https://www.cockroachlabs.com/docs/stable/monitoring-and-alerting#prometheus-endpoint) of a node, `/_status/vars`. The endpoint asks for no credentials, even when the cluster is secure.
+
+          The Functions are optional and use a SQL connection, which you set in `functions.dsn`. Netdata opens it when someone first uses a Function, and changes nothing in the cluster:
+
+          | Function | What Netdata runs for each request |
+          |:---|:---|
+          | Top Queries | `SELECT` from `crdb_internal.cluster_statement_statistics` |
+          | Running Queries | [`SHOW CLUSTER STATEMENTS`](https://www.cockroachlabs.com/docs/stable/show-statements) |
+
+          For its own session, Netdata also sets `allow_unsafe_internals`. CockroachDB 26.1 and later refuse to read `crdb_internal` without it.
+      supported_platforms:
+        include: []
+        exclude: []
+      multi_instance: true
+      additional_permissions:
+        description: |
+          The charts need no permissions. The Functions need a SQL user:
+
+          | Function | What the user needs |
+          |:---|:---|
+          | Top Queries | The `VIEWACTIVITYREDACTED` or `VIEWACTIVITY` system privilege. CockroachDB 26.4 requires it, and older versions such as 24.1 do not. |
+          | Running Queries | The `VIEWACTIVITYREDACTED` or `VIEWACTIVITY` system privilege. Without it, the Function lists only the statements of the user itself. |
+      default_behavior:
+        auto_detection:
+          description: |
+            The Netdata Agent [service discovery](/src/collectors/SERVICE-DISCOVERY.md) creates jobs automatically:
+
+            - The `net_listeners` discoverer matches a process named `cockroach` that listens on TCP port 8080, and creates a job named `local` with the discovered address. The rule lives in `go.d/sd/net_listeners.conf`.
+            - The `docker` discoverer matches containers with a `cockroachdb/cockroach` image, and creates a job named `docker_` followed by the container name. The rule lives in `go.d/sd/docker.conf`.
+
+            These jobs work with insecure clusters. A secure cluster redirects them to HTTPS, and they fail unless the Netdata host trusts the certificate authority (CA) of the cluster. The Functions also need a connection that only you can set. In both cases, add a job of your own.
+        limits:
+          description: |
+            A job collects the metrics of one node. To monitor a whole cluster, create one job per node. The Functions cover the whole cluster, so one job with `functions.dsn` is enough.
+        performance_impact:
+          description: |
+            The charts cost little: one request every 10 seconds, with a reply of about 1 MB.
+
+            The Functions run a query only while someone has them open. Each query asks every node of the cluster, so on a large cluster it can take longer than the default `timeout` of 1 second.
+    setup:
+      prerequisites:
+        list:
+          - title: Create a SQL user
+            description: |
+              Needed only for the Functions. Run these statements as an administrator, for example with `cockroach sql --certs-dir=certs`. Replace `my-password` with a strong password:
+
+              ```sql
+              CREATE USER netdata WITH PASSWORD 'my-password';
+              GRANT SYSTEM VIEWACTIVITYREDACTED TO netdata;
+              ```
+
+              With this privilege, Running Queries shows `_` in place of the values in a statement. To see the values, grant `VIEWACTIVITY` instead. They can contain personal data.
+
+              An insecure cluster has no passwords. Connect with `cockroach sql --insecure`, and create the user with `CREATE USER netdata;`.
+
+              Check the user from the Netdata host. The command asks for the password and lists the statements that are running. For an insecure cluster, use `sslmode=disable`:
+
+              ```bash
+              cockroach sql --url 'postgres://netdata@127.0.0.1:26257/defaultdb?sslmode=require' -e 'SHOW CLUSTER STATEMENTS'
+              ```
+      configuration:
+        file:
+          name: go.d/cockroachdb.conf
+        options:
+          description: |
+            The following options can be defined globally: update_every, autodetection_retry.
+          folding:
+            title: Config options
+            enabled: true
+          list:
+            - name: url
+              description: URL of the [Prometheus endpoint](https://www.cockroachlabs.com/docs/stable/monitoring-and-alerting#prometheus-endpoint) of a CockroachDB node.
+              default_value: http://127.0.0.1:8080/_status/vars
+              required: true
+              group: Target
+              detailed_description: |
+                One job monitors one node. The host and port are those of the `--http-addr` flag of the node, 8080 by default. A secure cluster needs an `https://` URL and, in most cases, `tls_ca`.
+            - name: timeout
+              description: HTTP request timeout, in seconds. Connecting to the SQL port for the Functions has the same limit.
+              default_value: 2
+              required: false
+              group: Target
+              detailed_description: |
+                It is also the time limit for opening the SQL connection of the Functions, and the default limit of their queries.
+
+            - name: username
+              description: Username for HTTP basic authentication. CockroachDB does not ask for one, but a reverse proxy in front of it can.
+              default_value: ""
+              required: true
+              group: Auth
+            - name: password
+              description: Password for HTTP basic authentication.
+              default_value: ""
+              required: false
+              group: Auth
+              detailed_description: |
+                To keep the password out of the configuration file, use a [secret reference](/src/collectors/SECRETS.md), for example `${env:COCKROACHDB_PROXY_PASSWORD}`.
+            - name: bearer_token_file
+              description: Path to a file with a bearer token for HTTP authentication. It takes priority over the username and password.
+              default_value: ""
+              required: false
+              group: Auth
+
+            - name: tls_skip_verify
+              description: Skip verification of the server certificate chain and hostname.
+              default_value: no
+              required: false
+              group: TLS
+            - name: tls_ca
+              description: Path to a CA bundle used to verify the server certificate. Leave empty to use the system trust store.
+              default_value: ""
+              required: false
+              group: TLS
+              detailed_description: |
+                For a cluster with certificates from `cockroach cert`, this is its `ca.crt`. The option applies to `url` only. For the Functions, add `sslrootcert` to `functions.dsn`.
+            - name: tls_cert
+              description: Path to a client certificate file for mutual TLS. Requires a client key.
+              default_value: ""
+              required: false
+              group: TLS
+            - name: tls_key
+              description: Path to the client key file for mutual TLS. Requires a client certificate.
+              default_value: ""
+              required: false
+              group: TLS
+
+            - name: proxy_url
+              description: HTTP proxy URL. Leave empty to use the proxy environment variables.
+              default_value: ""
+              required: false
+              group: Proxy
+            - name: proxy_username
+              description: Username for proxy authentication.
+              default_value: ""
+              required: false
+              group: Proxy
+            - name: proxy_password
+              description: Password for proxy authentication.
+              default_value: ""
+              required: false
+              group: Proxy
+
+            - name: method
+              description: HTTP method of the request. Leave empty to use `GET`.
+              default_value: ""
+              required: false
+              group: Request
+            - name: headers
+              description: HTTP headers to add to the request. Refer to a secret as `${env:VARIABLE}` instead of entering its value.
+              default_value: ""
+              required: false
+              group: Request
+              detailed_description: |
+                A map of header names and values:
+
+                ```yaml
+                headers:
+                  X-API-Key: ${env:COCKROACHDB_PROXY_KEY}
+                ```
+            - name: body
+              description: Body of the request. CockroachDB does not need one.
+              default_value: ""
+              required: false
+              group: Request
+            - name: not_follow_redirects
+              description: Fail when the server answers with a redirect instead of following it. A node with TLS redirects `http://` requests to `https://`.
+              default_value: no
+              required: false
+              group: Request
+            - name: force_http2
+              description: Use HTTP/2 for every request, over plain TCP (h2c) when the URL starts with `http://`. The server must support it.
+              default_value: no
+              required: false
+              group: Request
+
+            - name: functions.dsn
+              description: SQL connection of the Functions, as a URL or as `key=value` pairs. Without it, the Functions return an error.
+              default_value: ""
+              required: false
+              group: Functions
+              detailed_description: |
+                | Cluster | Example |
+                |:---|:---|
+                | Secure | `postgres://netdata:${env+urienc:COCKROACHDB_PASSWORD}@127.0.0.1:26257/defaultdb?sslmode=verify-full&sslrootcert=/etc/ssl/cockroachdb-ca.crt` |
+                | Insecure | `postgres://netdata@127.0.0.1:26257/defaultdb?sslmode=disable` |
+
+                Percent-encode special characters in the user name and password: `p@ss` becomes `p%40ss`. For a password that comes from a [secret reference](/src/collectors/SECRETS.md#encoding-values-for-uris), `+urienc` does this for you.
+
+                Any node of the cluster works, and so does a load balancer in front of it: the Functions always show the whole cluster.
+            - name: functions.top_queries.disabled
+              description: Disable the Top Queries Function.
+              default_value: no
+              required: false
+              group: Functions
+            - name: functions.top_queries.timeout
+              description: Timeout of the Top Queries query, in seconds. Zero uses the job's `timeout`.
+              default_value: ""
+              required: false
+              group: Functions
+            - name: functions.top_queries.limit
+              description: Maximum number of statements to return. Zero uses the default (500).
+              default_value: 500
+              required: false
+              group: Functions
+            - name: functions.running_queries.disabled
+              description: Disable the Running Queries Function.
+              default_value: no
+              required: true
+              group: Functions
+            - name: functions.running_queries.timeout
+              description: Timeout of the Running Queries query, in seconds. Zero uses the job's `timeout`.
+              default_value: ""
+              required: false
+              group: Functions
+            - name: functions.running_queries.limit
+              description: Maximum number of statements to return. Zero uses the default (500).
+              default_value: 500
+              required: false
+              group: Functions
+
+            - name: update_every
+              description: Data collection interval, in seconds. CockroachDB refreshes most of its metrics every 10 seconds, so a shorter interval adds no detail.
+              default_value: 20
+              required: false
+              group: Collection
+            - name: autodetection_retry
+              description: How often to retry the initial connection when the job fails to start, in seconds. Zero disables retries.
+              default_value: 0
+              required: false
+              group: Collection
+
+            - name: vnode
+              description: Associates this job with a [Virtual Node](https://learn.netdata.cloud/docs/netdata-agent/configuration/organize-systems-metrics-and-alerts#virtual-nodes).
+              default_value: ""
+              required: false
+              group: Virtual Node
+            - name: ha
+              description: "Share this job with the other Netdata Agents of a high availability group: one Agent collects it at a time, and another takes over when that Agent stops. Experimental: it needs the high availability plugin (`ha.plugin`) on every Agent of the group."
+              default_value: ""
+              required: false
+              group: Virtual Node
+              detailed_description: |
+                A job is identified by the host and port of `url`.
+        examples:
+          folding:
+            title: Config
+            enabled: true
+          list:
+            - name: Basic
+              description: A node of an insecure cluster.
+              config: |
+                jobs:
+                  - name: local
+                    url: http://127.0.0.1:8080/_status/vars
+            - name: Secure cluster
+              description: The nodes use certificates from the CA of the cluster. Copy its `ca.crt` to the Netdata host. The certificate of the node must include the host in `url`.
+              config: |
+                jobs:
+                  - name: local
+                    url: https://127.0.0.1:8080/_status/vars
+                    tls_ca: /etc/ssl/cockroachdb-ca.crt
+            - name: HTTPS with self-signed certificate
+              description: The node uses TLS, and you do not have the CA certificate. Netdata does not verify the node.
+              config: |
+                jobs:
+                  - name: local
+                    url: https://127.0.0.1:8080/_status/vars
+                    tls_skip_verify: yes
+            - name: Top Queries and Running Queries
+              description: The Functions connect to a secure cluster with the user from [Create a SQL user](#create-a-sql-user). The password comes from the `COCKROACHDB_PASSWORD` environment variable of the Netdata service.
+              config: |
+                jobs:
+                  - name: local
+                    url: https://127.0.0.1:8080/_status/vars
+                    tls_ca: /etc/ssl/cockroachdb-ca.crt
+                    functions:
+                      dsn: "postgres://netdata:${env+urienc:COCKROACHDB_PASSWORD}@127.0.0.1:26257/defaultdb?sslmode=verify-full&sslrootcert=/etc/ssl/cockroachdb-ca.crt"
+            - name: Top Queries and Running Queries on an insecure cluster
+              description: An insecure cluster has no passwords, but the user must exist. See [Create a SQL user](#create-a-sql-user).
+              config: |
+                jobs:
+                  - name: local
+                    url: http://127.0.0.1:8080/_status/vars
+                    functions:
+                      dsn: postgres://netdata@127.0.0.1:26257/defaultdb?sslmode=disable
+            - name: HTTP authentication
+              description: The node is behind a reverse proxy that asks for a username and password.
+              config: |
+                jobs:
+                  - name: node1
+                    url: https://cockroachdb.example.com/_status/vars
+                    username: netdata
+                    password: "${env:COCKROACHDB_PROXY_PASSWORD}"
+            - name: Multi-instance
+              description: Every node of a cluster. Job names must be unique.
+              config: |
+                jobs:
+                  - name: node1
+                    url: http://203.0.113.10:8080/_status/vars
+
+                  - name: node2
+                    url: http://203.0.113.11:8080/_status/vars
+
+                  - name: node3
+                    url: http://203.0.113.12:8080/_status/vars
+    troubleshooting:
+      errors:
+        list:
+          - error: "scrape CockroachDB metrics: Get \"`url`\": dial tcp `address`: connect: connection refused"
+            cause: |
+              Nothing accepts connections at the address in `url`. The node is stopped, or its HTTP endpoint listens on another address or port.
+            fix: |
+              Check that the node is running, and set `url` to the address in its `--http-addr` flag. The default port is 8080. If Netdata runs in a container, `127.0.0.1` is the container itself, not the host.
+          - error: "scrape CockroachDB metrics: Get \"`url`\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)"
+            cause: |
+              The node does not answer within `timeout`. A firewall drops the packets, or the node or the network is slow.
+            fix: |
+              Open the HTTP port of the node for the Netdata host. If the node answers slowly, raise `timeout`.
+          - error: "tls: failed to verify certificate: x509: certificate signed by unknown authority"
+            when: |
+              The cluster is secure. Often the first message for an automatically detected node, because the node redirects the job to HTTPS. A Function can show it too.
+            cause: |
+              The certificate of the node is signed by the CA of the cluster, which the Netdata host does not trust.
+            fix: |
+              Copy the `ca.crt` of the cluster to the Netdata host, where the `netdata` user can read it, and add a job like [Secure cluster](#secure-cluster). To replace the detected job, give yours the same name, `local` or `docker_` followed by the container name.
+
+              If a Function shows the message, add the path to `functions.dsn`, for example `&sslrootcert=/etc/ssl/cockroachdb-ca.crt`.
+          - error: "tls: failed to verify certificate: x509: certificate is valid for `names`, not `host`"
+            cause: |
+              The certificate of the node does not include the host in `url` or in `functions.dsn`.
+            fix: |
+              Use one of the names in the message. If Netdata cannot reach the node by any of them, create the certificate of the node again with `cockroach cert create-node` and add the host.
+          - error: "http: server gave HTTP response to HTTPS client"
+            cause: |
+              `url` starts with `https://`, and the node does not use TLS.
+            fix: |
+              Start `url` with `http://`.
+          - error: "net/http: HTTP/1.x transport connection broken: malformed HTTP response"
+            when: |
+              Netdata tries every port of a detected container, so the message for port 26257 of a container is harmless if its charts appear.
+            cause: |
+              `url` has the SQL port of the node, 26257 by default.
+            fix: |
+              Set the HTTP port in `url`, 8080 by default.
+          - error: "server '`url`' returned HTTP status code 404 (404 Not Found)"
+            cause: |
+              The address is right, but the path in `url` is not.
+            fix: |
+              End `url` with `/_status/vars`.
+          - error: "server '`url`' returned HTTP status code 401 (401 Unauthorized)"
+            cause: |
+              A reverse proxy in front of the node asks for credentials. CockroachDB itself does not.
+            fix: |
+              Set `username` and `password`, or `bearer_token_file`, as the proxy needs.
+          - error: "failed to parse prometheus metrics: invalid exposition format"
+            cause: |
+              `url` returns a web page instead of metrics. Most often it has no path, so it returns the DB Console.
+            fix: |
+              End `url` with `/_status/vars`.
+          - error: "returned metrics aren't CockroachDB metrics"
+            cause: |
+              `url` returns the metrics of another application.
+            fix: |
+              Set `url` to the HTTP address of a CockroachDB node, and end it with `/_status/vars`.
+          - error: "initialize Prometheus client: error on creating TLS config: `reason`"
+            cause: |
+              A file in `tls_ca`, `tls_cert`, or `tls_key` does not exist, cannot be read, or is not a PEM file. The message names the file.
+            fix: |
+              Correct the path, or convert the file to PEM. Then restart Netdata: the job does not try again by itself.
+          - error: "job output: collector lifecycle failed; resolved configuration details redacted"
+            when: |
+              The job has a secret reference, such as `${env:COCKROACHDB_PASSWORD}`.
+            cause: |
+              The job failed for another reason on this list. Netdata hides the message, because it could contain the secret.
+            fix: |
+              To see the full message, copy the job under another name, replace the secret reference with a made-up value, and run the collector in debug mode (see Diagnostics). Remove the copy when you have the reason. If Netdata cannot read the secret itself, see [secrets management](/src/collectors/SECRETS.md#troubleshooting).
+          - error: "SQL DSN is not set"
+            when: |
+              Someone opens a Function. An automatically detected job always returns this message.
+            cause: |
+              The job has no `functions.dsn`. Charts do not need it, the Functions do.
+            fix: |
+              Add it as in [Top Queries and Running Queries](#top-queries-and-running-queries).
+          - error: "error pinging SQL connection: failed to connect to `user=netdata database=defaultdb`: `address`: dial error: dial tcp `address`: connect: connection refused"
+            when: |
+              Someone opens a Function.
+            cause: |
+              Nothing accepts connections at the address in `functions.dsn`.
+            fix: |
+              Set it to the SQL address of the node, the one in its `--listen-addr` or `--sql-addr` flag. The default port is 26257.
+          - error: "ERROR: password authentication failed for user `user` (SQLSTATE 28P01)"
+            when: |
+              Someone opens a Function.
+            cause: |
+              The user in `functions.dsn` does not exist, or its password is wrong or missing.
+            fix: |
+              Check the user with the last step of [Create a SQL user](#create-a-sql-user), and correct `functions.dsn`.
+          - error: "ERROR: user `user` does not have VIEWACTIVITY or VIEWACTIVITYREDACTED privilege (SQLSTATE 42501)"
+            when: |
+              Someone opens Top Queries. CockroachDB 26.4 returns this error, and older versions such as 24.1 do not.
+            cause: |
+              The user in `functions.dsn` has no privilege to see the statements of the cluster.
+            fix: |
+              ```sql
+              GRANT SYSTEM VIEWACTIVITYREDACTED TO netdata;
+              ```
+          - error: "ERROR: node is running secure mode, SSL connection required (SQLSTATE 08P01)"
+            when: |
+              Someone opens a Function.
+            cause: |
+              The cluster is secure, and `functions.dsn` has `sslmode=disable`.
+            fix: |
+              Use `sslmode=verify-full` with `sslrootcert`, or `sslmode=require` to skip the verification of the node.
+          - error: "tls error: server refused TLS connection"
+            when: |
+              Someone opens a Function.
+            cause: |
+              The cluster is insecure, and `functions.dsn` requires TLS.
+            fix: |
+              Use `sslmode=disable`.
+          - error: "invalid DSN: percent-encode special characters in a URL, quote a keyword value that contains spaces"
+            when: |
+              Someone opens a Function.
+            cause: |
+              `functions.dsn` is not a valid connection string. Most often, the password has a character with a special meaning.
+            fix: |
+              In a URL, percent-encode it, for example `%` as `%25`, `/` as `%2F`, and `@` as `%40`. For a secret reference, use `+urienc`, as in `${env+urienc:COCKROACHDB_PASSWORD}`.
+          - error: "cannot connect; the error is not shown because the DSN looks malformed"
+            when: |
+              Someone opens a Function.
+            cause: |
+              Netdata cannot connect, and a part of the password is probably in the place of the host in `functions.dsn`. Netdata hides the original message, because it could contain the password.
+            fix: |
+              Percent-encode special characters in the user name and password. Most often it is `@`, which becomes `%40`.
+          - error: "query timed out"
+            when: |
+              Someone opens a Function.
+            cause: |
+              The cluster did not answer in time. The limit is the `timeout` of the job, 1 second by default, and each query asks every node of the cluster.
+            fix: |
+              Set `functions.top_queries.timeout` or `functions.running_queries.timeout`, for example to `5`.
+          - error: "Running Queries lists only the statement of Netdata itself"
+            when: |
+              Other statements are running.
+            cause: |
+              The SQL user has no privilege to see the statements of other users.
+            fix: |
+              ```sql
+              GRANT SYSTEM VIEWACTIVITYREDACTED TO netdata;
+              ```
+          - error: "Top Queries lists only a few statements, or its numbers drop"
+            cause: |
+              The Function reads the statistics that CockroachDB still has in memory. CockroachDB moves them to a system table every 10 minutes by default (`sql.stats.flush.interval`), and they start again from zero.
+            fix: |
+              Nothing is wrong. To see older statements, use the SQL Activity page of the DB Console.
+    functions:
+      description: |
+        Find the SQL statements that load the cluster, and the ones that run right now, without leaving Netdata.
+      list:
+        - id: top-queries
+          name: Top Queries
+          description: |
+            Lists the SQL statements that used the most time in the cluster, with the number of executions, times, and rows. Use it to find slow or frequent statements, and statements that read many more rows than they return.
+
+            The numbers cover the time since CockroachDB last moved its statistics to a system table, which it does every 10 minutes by default. Statement text is cut at 4096 bytes.
+          parameters:
+            - id: __job
+              name: Instance
+              type: select
+              description: Select the CockroachDB collection job.
+              required: false
+              default: First available job
+              options: []
+            - id: __sort
+              name: Filter By
+              description: The column that ranks the statements. Up to `functions.top_queries.limit` statements are returned.
+              type: select
+              required: true
+              default: totalTime
+              options:
+                - {id: executions, name: Top queries by Executions}
+                - {id: totalTime, name: Top queries by Total Time, default: true}
+                - {id: meanTime, name: Top queries by Mean Time}
+                - {id: rowsRead, name: Top queries by Rows Read}
+                - {id: rowsWritten, name: Top queries by Rows Written}
+                - {id: rowsReturned, name: Top queries by Rows Returned}
+                - {id: bytesRead, name: Top queries by Bytes Read}
+          returns:
+            description: One row per statement and application. Statements that differ only in their values are one statement. It can have more rows when it runs in different transactions.
+            columns:
+              - name: fingerprintId
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "Identifier of the statement. Statements that differ only in their values have the same one."
+              - name: query
+                type: string
+                unit: ""
+                description: "Text of the statement, with `_` in place of the values."
+              - name: database
+                type: string
+                unit: ""
+                description: "Database of the session that ran the statement."
+              - name: application
+                type: string
+                unit: ""
+                description: "Name that the client set in `application_name`. Names that start with `$ internal` are CockroachDB itself."
+              - name: statementType
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "Kind of statement: `DDL`, `DML`, `DCL`, or `TCL`."
+              - name: distributed
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "`true` when several nodes executed the statement together."
+              - name: fullScan
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "`true` when the statement read a whole table or index. An index can often avoid that."
+              - name: implicitTxn
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "`true` when the statement ran on its own, without `BEGIN`."
+              - name: vectorized
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "`true` when the vectorized engine executed the statement."
+              - name: executions
+                type: integer
+                unit: ""
+                description: "How many times the statement ran."
+              - name: totalTime
+                type: duration
+                unit: "milliseconds"
+                description: "Time of all executions together: the mean time multiplied by the number of executions."
+              - name: meanTime
+                type: duration
+                unit: "milliseconds"
+                description: "Average time of an execution, including parsing and planning."
+              - name: runTime
+                type: duration
+                unit: "milliseconds"
+                visibility: hidden
+                description: "Average time to run the statement, without parsing and planning."
+              - name: planTime
+                type: duration
+                unit: "milliseconds"
+                visibility: hidden
+                description: "Average time to plan the statement."
+              - name: parseTime
+                type: duration
+                unit: "milliseconds"
+                visibility: hidden
+                description: "Average time to parse the statement."
+              - name: rowsRead
+                type: integer
+                unit: ""
+                description: "Rows that all executions read from storage. Many more than the returned rows suggest a missing index."
+              - name: rowsWritten
+                type: integer
+                unit: ""
+                description: "Rows that all executions wrote."
+              - name: rowsReturned
+                type: integer
+                unit: ""
+                description: "Rows that all executions returned or changed."
+              - name: bytesRead
+                type: integer
+                unit: ""
+                visibility: hidden
+                description: "Bytes that all executions read from storage."
+              - name: maxRetries
+                type: integer
+                unit: ""
+                visibility: hidden
+                description: "Most automatic retries of one execution. Retries are a sign of contention between transactions."
+          performance: |
+            Every request runs one query that asks all nodes of the cluster for the statistics they have in memory. CockroachDB calls it a somewhat expensive operation. It runs only while the Function is open.
+          security: |
+            Values in statements are replaced by `_`, but the text shows the names of tables, columns, and applications. To turn the Function off, set `functions.top_queries.disabled`.
+          prerequisites:
+            list:
+              - title: Connect the Functions to the cluster
+                description: |
+                  [Create a SQL user](#create-a-sql-user), and set `functions.dsn` as in [Top Queries and Running Queries](#top-queries-and-running-queries).
+          availability: |
+            Needs `functions.dsn`. A request returns HTTP 400 without it, HTTP 503 when Netdata cannot connect or the Function is turned off, HTTP 500 when the query fails, and HTTP 504 when it takes longer than `functions.top_queries.timeout`.
+          require_cloud: true
+        - id: running-queries
+          name: Running Queries
+          description: |
+            Lists the SQL statements that are running now on all nodes of the cluster, the longest first. Use it to find a statement that is stuck or runs for too long, and the user, application, and node it belongs to.
+
+            The list also has the statement that Netdata runs to get it. Statement text is cut at 4096 bytes.
+          parameters:
+            - id: __job
+              name: Instance
+              type: select
+              description: Select the CockroachDB collection job.
+              required: false
+              default: First available job
+              options: []
+            - id: __sort
+              name: Filter By
+              description: The column that ranks the statements. Up to `functions.running_queries.limit` statements are returned.
+              type: select
+              required: true
+              default: elapsedMs
+              options:
+                - {id: elapsedMs, name: Running queries by Elapsed Time, default: true}
+          returns:
+            description: One row per running statement.
+            columns:
+              - name: queryId
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "Identifier of the running statement. To stop it, run `CANCEL QUERY` with this value."
+              - name: query
+                type: string
+                unit: ""
+                description: "Text of the statement. With `VIEWACTIVITYREDACTED`, it has `_` in place of the values."
+              - name: user
+                type: string
+                unit: ""
+                description: "SQL user that runs the statement."
+              - name: application
+                type: string
+                unit: ""
+                description: "Name that the client set in `application_name`."
+              - name: clientAddress
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "Address and port of the client."
+              - name: nodeId
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "Node that the client is connected to."
+              - name: sessionId
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "Identifier of the session."
+              - name: phase
+                type: string
+                unit: ""
+                description: "`preparing` while the statement is parsed and planned, then `executing`."
+              - name: distributed
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "`true` when several nodes execute the statement together."
+              - name: startTime
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "When the statement started."
+              - name: elapsedMs
+                type: duration
+                unit: "milliseconds"
+                description: "How long the statement has been running."
+          performance: |
+            Every request runs one `SHOW CLUSTER STATEMENTS`, which asks all nodes of the cluster. It runs only while the Function is open.
+          security: |
+            With `VIEWACTIVITY`, statements show their values, which can be personal data or passwords. Use `VIEWACTIVITYREDACTED` to hide them, or turn the Function off with `functions.running_queries.disabled`.
+          prerequisites:
+            list:
+              - title: Give access to the statements of other users
+                description: |
+                  Follow [Create a SQL user](#create-a-sql-user), which grants `VIEWACTIVITYREDACTED`, and set `functions.dsn` as in [Top Queries and Running Queries](#top-queries-and-running-queries). A user without the privilege sees only its own statements.
+          availability: |
+            Needs `functions.dsn`. A request returns HTTP 400 without it, HTTP 503 when Netdata cannot connect or the Function is turned off, HTTP 500 when the query fails, and HTTP 504 when it takes longer than `functions.running_queries.timeout`.
+          require_cloud: true
+    metrics:
+      folding:
+        title: Metrics
+        enabled: false
+      description: |
+        - Every metric is per second if CockroachDB counts it since the start of the node, such as statements or bytes.
+        - The host disk and network charts cover all the traffic of the host, not only that of CockroachDB.
+        - A dimension is missing when the node does not report its metric. CockroachDB 23.1 and later do not report queued distributed SQL flows, for example, and 21.1 and later do not report applied range snapshots under the names in this table.
+      availability: []
+      scopes:
+        - name: global
+          description: These metrics refer to the CockroachDB node that the job monitors.
+          labels: []
+          metrics:
+            - name: cockroachdb.process_cpu_time_combined_percentage
+              description: Combined CPU Time Percentage, Normalized 0-1 by Number of Cores
+              unit: percentage
+              chart_type: stacked
+              dimensions:
+                - name: used
+            - name: cockroachdb.process_cpu_time_percentage
+              description: CPU Time Percentage
+              unit: percentage
+              chart_type: stacked
+              dimensions:
+                - name: user
+                - name: sys
+            - name: cockroachdb.process_cpu_time
+              description: CPU Time
+              unit: ms
+              chart_type: stacked
+              dimensions:
+                - name: user
+                - name: sys
+            - name: cockroachdb.process_memory
+              description: Memory Usage
+              unit: KiB
+              chart_type: line
+              dimensions:
+                - name: rss
+            - name: cockroachdb.process_file_descriptors
+              description: File Descriptors
+              unit: fd
+              chart_type: line
+              dimensions:
+                - name: open
+            - name: cockroachdb.process_uptime
+              description: Uptime
+              unit: seconds
+              chart_type: line
+              dimensions:
+                - name: uptime
+            - name: cockroachdb.host_disk_bandwidth
+              description: Host Disk Cumulative Bandwidth
+              unit: KiB
+              chart_type: area
+              dimensions:
+                - name: read
+                - name: write
+            - name: cockroachdb.host_disk_operations
+              description: Host Disk Cumulative Operations
+              unit: operations
+              chart_type: line
+              dimensions:
+                - name: reads
+                - name: writes
+            - name: cockroachdb.host_disk_iops_in_progress
+              description: Host Disk Cumulative IOPS In Progress
+              unit: iops
+              chart_type: line
+              dimensions:
+                - name: in progress
+            - name: cockroachdb.host_network_bandwidth
+              description: Host Network Cumulative Bandwidth
+              unit: kilobits
+              chart_type: area
+              dimensions:
+                - name: received
+                - name: sent
+            - name: cockroachdb.host_network_packets
+              description: Host Network Cumulative Packets
+              unit: packets
+              chart_type: line
+              dimensions:
+                - name: received
+                - name: sent
+            - name: cockroachdb.live_nodes
+              description: Live Nodes in the Cluster
+              unit: nodes
+              chart_type: line
+              dimensions:
+                - name: live nodes
+            - name: cockroachdb.node_liveness_heartbeats
+              description: Node Liveness Heartbeats
+              unit: heartbeats
+              chart_type: stacked
+              dimensions:
+                - name: successful
+                - name: failed
+            - name: cockroachdb.total_storage_capacity
+              description: Total Storage Capacity
+              unit: KiB
+              chart_type: line
+              dimensions:
+                - name: total
+            - name: cockroachdb.storage_capacity_usability
+              description: Storage Capacity Usability
+              unit: KiB
+              chart_type: stacked
+              dimensions:
+                - name: usable
+                - name: unusable
+            - name: cockroachdb.storage_usable_capacity
+              description: Storage Usable Capacity
+              unit: KiB
+              chart_type: stacked
+              dimensions:
+                - name: available
+                - name: used
+            - name: cockroachdb.storage_used_capacity_percentage
+              description: Storage Used Capacity Utilization
+              unit: percentage
+              chart_type: line
+              dimensions:
+                - name: total
+                - name: usable
+            - name: cockroachdb.sql_connections
+              description: Active SQL Connections
+              unit: connections
+              chart_type: line
+              dimensions:
+                - name: active
+            - name: cockroachdb.sql_bandwidth
+              description: SQL Bandwidth
+              unit: KiB
+              chart_type: area
+              dimensions:
+                - name: received
+                - name: sent
+            - name: cockroachdb.sql_statements_total
+              description: SQL Statements Total
+              unit: statements
+              chart_type: area
+              dimensions:
+                - name: started
+                - name: executed
+            - name: cockroachdb.sql_errors
+              description: SQL Statements and Transaction Errors
+              unit: errors
+              chart_type: line
+              dimensions:
+                - name: statement
+                - name: transaction
+            - name: cockroachdb.sql_started_ddl_statements
+              description: SQL Started DDL Statements
+              unit: statements
+              chart_type: line
+              dimensions:
+                - name: DDL
+            - name: cockroachdb.sql_executed_ddl_statements
+              description: SQL Executed DDL Statements
+              unit: statements
+              chart_type: line
+              dimensions:
+                - name: DDL
+            - name: cockroachdb.sql_started_dml_statements
+              description: SQL Started DML Statements
+              unit: statements
+              chart_type: stacked
+              dimensions:
+                - name: SELECT
+                - name: UPDATE
+                - name: INSERT
+                - name: DELETE
+            - name: cockroachdb.sql_executed_dml_statements
+              description: SQL Executed DML Statements
+              unit: statements
+              chart_type: stacked
+              dimensions:
+                - name: SELECT
+                - name: UPDATE
+                - name: INSERT
+                - name: DELETE
+            - name: cockroachdb.sql_started_tcl_statements
+              description: SQL Started TCL Statements
+              unit: statements
+              chart_type: stacked
+              dimensions:
+                - name: BEGIN
+                - name: COMMIT
+                - name: ROLLBACK
+                - name: SAVEPOINT
+                - name: SAVEPOINT cockroach_restart
+                - name: RELEASE SAVEPOINT cockroach_restart
+                - name: ROLLBACK TO SAVEPOINT cockroach_restart
+            - name: cockroachdb.sql_executed_tcl_statements
+              description: SQL Executed TCL Statements
+              unit: statements
+              chart_type: stacked
+              dimensions:
+                - name: BEGIN
+                - name: COMMIT
+                - name: ROLLBACK
+                - name: SAVEPOINT
+                - name: SAVEPOINT cockroach_restart
+                - name: RELEASE SAVEPOINT cockroach_restart
+                - name: ROLLBACK TO SAVEPOINT cockroach_restart
+            - name: cockroachdb.sql_active_distributed_queries
+              description: Active Distributed SQL Queries
+              unit: queries
+              chart_type: line
+              dimensions:
+                - name: active
+            - name: cockroachdb.sql_distributed_flows
+              description: Distributed SQL Flows
+              unit: flows
+              chart_type: stacked
+              dimensions:
+                - name: active
+                - name: queued
+            - name: cockroachdb.live_bytes
+              description: Used Live Data
+              unit: KiB
+              chart_type: line
+              dimensions:
+                - name: applications
+                - name: system
+            - name: cockroachdb.logical_data
+              description: Logical Data
+              unit: KiB
+              chart_type: stacked
+              dimensions:
+                - name: keys
+                - name: values
+            - name: cockroachdb.logical_data_count
+              description: Logical Data Count
+              unit: num
+              chart_type: stacked
+              dimensions:
+                - name: keys
+                - name: values
+            - name: cockroachdb.kv_transactions
+              description: KV Transactions
+              unit: transactions
+              chart_type: area
+              dimensions:
+                - name: committed
+                - name: fast-path_committed
+                - name: aborted
+            - name: cockroachdb.kv_transaction_restarts
+              description: KV Transaction Restarts
+              unit: restarts
+              chart_type: stacked
+              dimensions:
+                - name: write too old
+                - name: write too old (multiple)
+                - name: forwarded timestamp (iso=serializable)
+                - name: possible reply
+                - name: async consensus failure
+                - name: read within uncertainty interval
+                - name: aborted
+                - name: push failure
+                - name: unknown
+            - name: cockroachdb.ranges
+              description: Ranges
+              unit: ranges
+              chart_type: line
+              dimensions:
+                - name: ranges
+            - name: cockroachdb.ranges_replication_problem
+              description: Ranges Replication Problems
+              unit: ranges
+              chart_type: stacked
+              dimensions:
+                - name: unavailable
+                - name: under_replicated
+                - name: over_replicated
+            - name: cockroachdb.range_events
+              description: Range Events
+              unit: events
+              chart_type: stacked
+              dimensions:
+                - name: split
+                - name: add
+                - name: remove
+                - name: merge
+            - name: cockroachdb.range_snapshot_events
+              description: Range Snapshot Events
+              unit: events
+              chart_type: stacked
+              dimensions:
+                - name: generated
+                - name: applied (raft-initiated)
+                - name: applied (learner)
+                - name: applied (preemptive)
+            - name: cockroachdb.rocksdb_read_amplification
+              description: RocksDB Read Amplification
+              unit: reads/query
+              chart_type: line
+              dimensions:
+                - name: reads
+            - name: cockroachdb.rocksdb_table_operations
+              description: RocksDB Table Operations
+              unit: operations
+              chart_type: line
+              dimensions:
+                - name: compactions
+                - name: flushes
+            - name: cockroachdb.rocksdb_cache_usage
+              description: RocksDB Block Cache Usage
+              unit: KiB
+              chart_type: area
+              dimensions:
+                - name: used
+            - name: cockroachdb.rocksdb_cache_operations
+              description: RocksDB Block Cache Operations
+              unit: operations
+              chart_type: stacked
+              dimensions:
+                - name: hits
+                - name: misses
+            - name: cockroachdb.rocksdb_cache_hit_rate
+              description: RocksDB Block Cache Hit Rate
+              unit: percentage
+              chart_type: area
+              dimensions:
+                - name: hit rate
+            - name: cockroachdb.rocksdb_sstables
+              description: RocksDB SSTables
+              unit: sstables
+              chart_type: line
+              dimensions:
+                - name: sstables
+            - name: cockroachdb.replicas
+              description: Number of Replicas
+              unit: replicas
+              chart_type: line
+              dimensions:
+                - name: replicas
+            - name: cockroachdb.replicas_quiescence
+              description: Replicas Quiescence
+              unit: replicas
+              chart_type: stacked
+              dimensions:
+                - name: quiescent
+                - name: active
+            - name: cockroachdb.replicas_leaders
+              description: Number of Raft Leaders
+              unit: replicas
+              chart_type: area
+              dimensions:
+                - name: leaders
+                - name: not leaseholders
+            - name: cockroachdb.replicas_leaseholders
+              description: Number of Leaseholders
+              unit: leaseholders
+              chart_type: line
+              dimensions:
+                - name: leaseholders
+            - name: cockroachdb.queue_processing_failures
+              description: Queues Processing Failures
+              unit: failures
+              chart_type: stacked
+              dimensions:
+                - name: gc
+                - name: replica gc
+                - name: replication
+                - name: split
+                - name: consistency
+                - name: raft log
+                - name: raft snapshot
+                - name: time series maintenance
+            - name: cockroachdb.rebalancing_queries
+              description: Rebalancing Average Queries
+              unit: queries/s
+              chart_type: line
+              dimensions:
+                - name: avg
+            - name: cockroachdb.rebalancing_writes
+              description: Rebalancing Average Writes
+              unit: writes/s
+              chart_type: line
+              dimensions:
+                - name: avg
+            - name: cockroachdb.timeseries_samples
+              description: Time Series Written Samples
+              unit: samples
+              chart_type: line
+              dimensions:
+                - name: written
+            - name: cockroachdb.timeseries_write_errors
+              description: Time Series Write Errors
+              unit: errors
+              chart_type: line
+              dimensions:
+                - name: write
+            - name: cockroachdb.timeseries_write_bytes
+              description: Time Series Bytes Written
+              unit: KiB
+              chart_type: line
+              dimensions:
+                - name: written
+            - name: cockroachdb.slow_requests
+              description: Slow Requests
+              unit: requests
+              chart_type: stacked
+              dimensions:
+                - name: acquiring latches
+                - name: acquiring lease
+                - name: in raft
+            - name: cockroachdb.code_heap_memory_usage
+              description: Heap Memory Usage
+              unit: KiB
+              chart_type: stacked
+              dimensions:
+                - name: go
+                - name: cgo
+            - name: cockroachdb.goroutines
+              description: Number of Goroutines
+              unit: goroutines
+              chart_type: line
+              dimensions:
+                - name: goroutines
+            - name: cockroachdb.gc_count
+              description: GC Runs
+              unit: invokes
+              chart_type: line
+              dimensions:
+                - name: gc
+            - name: cockroachdb.gc_pause
+              description: GC Pause Time
+              unit: us
+              chart_type: line
+              dimensions:
+                - name: pause
+            - name: cockroachdb.cgo_calls
+              description: Cgo Calls
+              unit: calls
+              chart_type: line
+              dimensions:
+                - name: cgo

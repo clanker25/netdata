@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package mssql
+
+import (
+	"context"
+	"fmt"
+)
+
+// collect reads every metric area. A failure in the instance, database, lock or wait views
+// fails the cycle. Jobs, replication and availability groups need their own grants and may
+// not exist on the instance, so they only leave gaps.
+func (c *Collector) collect(ctx context.Context) error {
+	if err := c.ensureConnection(ctx); err != nil {
+		return err
+	}
+	if err := c.detectAvailabilityGroups(ctx); err != nil {
+		return err
+	}
+
+	if err := runInOrder(ctx, c.collectInstance, c.collectDatabases, c.collectLocks, c.collectWaits); err != nil {
+		return err
+	}
+	jobs := c.collectJobs(ctx)
+	c.collectReplication(ctx)
+	if c.hadrEnabled {
+		c.collectAvailabilityGroups(ctx)
+	}
+
+	// A canceled cycle is discarded, so its job inventory must not replace the charted one.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c.agentJobs = jobs
+	return nil
+}
+
+// checkRequiredViews fails detection when a later collection would fail: a performance
+// counter that is read on its own has no row, or an instance-level view is not readable.
+// Optional data, such as SQL Server Agent jobs, is not checked.
+func (c *Collector) checkRequiredViews(ctx context.Context) error {
+	for _, counter := range []struct{ query, name string }{
+		{queryBatchRequests, "batch requests"},
+		{querySQLErrors, "sql errors"},
+		{queryPageSplits, "page splits"},
+	} {
+		if _, err := c.queryCounter(ctx, counter.query, counter.name); err != nil {
+			return err
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, c.Timeout.Duration())
+	defer cancel()
+	if _, err := c.db.ExecContext(ctx, queryCheckInstanceViews); err != nil {
+		return fmt.Errorf("instance views check failed: %w", err)
+	}
+	return nil
+}
+
+// runInOrder stops at the first step that fails.
+func runInOrder(ctx context.Context, steps ...func(context.Context) error) error {
+	for _, step := range steps {
+		if err := step(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}

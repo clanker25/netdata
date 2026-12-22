@@ -1,0 +1,30 @@
+{
+  "date": {
+    "$date": "2022-12-30T22:19:29.572Z"
+  },
+  "members": [
+    {
+      "name": "mongodb-primary:27017",
+      "self": true,
+      "state": 0,
+      "health": 1,
+      "optimeDate": {
+        "$date": "2022-12-30T22:19:25Z"
+      },
+      "uptime": 192588
+    },
+    {
+      "name": "mongodb-secondary:27017",
+      "state": 2,
+      "health": 2,
+      "optimeDate": {
+        "$date": "2022-12-30T22:19:25Z"
+      },
+      "uptime": 192370,
+      "lastHeartbeatRecv": {
+        "$date": "2022-12-30T22:19:28.213Z"
+      },
+      "pingMs": 0
+    }
+  ]
+}

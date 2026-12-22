@@ -1,0 +1,38 @@
+{
+  "jsonSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "DMCache collector configuration.",
+    "type": "object",
+    "properties": {
+      "update_every": {
+        "title": "Update every",
+        "description": "Data collection interval, in seconds.",
+        "type": "integer",
+        "minimum": 1,
+        "default": 10
+      },
+      "autodetection_retry": {
+        "title": "Detection retry",
+        "description": "How often to retry the initial connection when the job fails to start, in seconds. Zero disables retries.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 0
+      },
+      "timeout": {
+        "title": "Timeout",
+        "description": "Command execution timeout, in seconds.",
+        "type": "number",
+        "minimum": 0.5,
+        "default": 1
+      }
+    }
+  },
+  "uiSchema": {
+    "autodetection_retry": {
+      "ui:help": "The job fails to start when the host has no dm-cache device or Netdata cannot read their status. Set a retry interval to have the job start on its own later, for example after you create the first cache device."
+    },
+    "timeout": {
+      "ui:help": "Applies to the `dmsetup status` command, which reads all cache devices at once. Accepts decimals, for example `1.5`."
+    }
+  }
+}

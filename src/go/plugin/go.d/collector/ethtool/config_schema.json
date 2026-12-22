@@ -1,0 +1,50 @@
+{
+  "jsonSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Optical modules collector configuration.",
+    "type": "object",
+    "properties": {
+      "update_every": {
+        "title": "Update every",
+        "description": "Data collection interval, in seconds.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 10
+      },
+      "autodetection_retry": {
+        "title": "Detection retry",
+        "description": "How often to retry the initial connection when the job fails to start, in seconds. Zero disables retries.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 1
+      },
+      "optical_interfaces": {
+        "title": "Optical interfaces",
+        "description": "Names of the network interfaces whose optical modules to monitor, separated by spaces.",
+        "type": "string"
+      },
+      "timeout": {
+        "title": "Timeout",
+        "description": "Command execution timeout, in seconds.",
+        "type": "number",
+        "minimum": 0.5,
+        "default": 2
+      }
+    },
+    "required": [
+      "optical_interfaces"
+    ]
+  },
+  "uiSchema": {
+    "autodetection_retry": {
+      "ui:help": "The job fails to start when none of the interfaces has a module that reports DDM readings. Set a retry interval to have the job start on its own later, for example after you insert a module."
+    },
+    "optical_interfaces": {
+      "ui:placeholder": "enp1s0 enp1s1",
+      "ui:help": "Each interface needs a pluggable optical module, such as an SFP or SFP+ module, that supports Digital Diagnostic Monitoring (DDM). Run `sudo ethtool -m <interface>` to see what a module reports.\n\nAn interface whose module cannot be read, or reports no DDM readings, is not read again until the job restarts."
+    },
+    "timeout": {
+      "ui:help": "Applies to each `ethtool -m` command. At every collection the collector runs one for each interface. Accepts decimals, for example `1.5`."
+    }
+  }
+}

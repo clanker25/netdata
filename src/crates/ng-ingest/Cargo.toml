@@ -1,0 +1,33 @@
+[package]
+name = "ng-ingest"
+version.workspace = false
+edition.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = false
+
+[[bin]]
+name = "ng-ingest"
+path = "src/main.rs"
+
+[[bin]]
+name = "ng-ingest-traces"
+path = "src/bin/traces.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+clap = { workspace = false }
+file-registry = { workspace = true }
+ng-flatten = { workspace = true }
+opentelemetry-proto = { workspace = false }
+prost = { workspace = true }
+tokio = { workspace = false }
+tonic = { workspace = false, features = ["gzip"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+uuid = { workspace = true }
+wal = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

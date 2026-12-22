@@ -1,0 +1,300 @@
+{
+  "jsonSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "DNSdist collector configuration.",
+    "type": "object",
+    "properties": {
+      "url": {
+        "title": "URL",
+        "description": "URL of the DNSdist built-in web server.",
+        "type": "string",
+        "format": "uri",
+        "default": "http://127.0.0.1:8083"
+      },
+      "timeout": {
+        "title": "Timeout",
+        "description": "HTTP request timeout, in seconds.",
+        "type": "number",
+        "minimum": 0.5,
+        "default": 1
+      },
+      "headers": {
+        "title": "Headers",
+        "description": "HTTP headers to add to every request. Set the DNSdist API key in `X-API-Key`, and refer to it as `${env:VARIABLE}` instead of entering its value.",
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "username": {
+        "title": "Username",
+        "description": "Username for HTTP basic authentication.",
+        "type": "string"
+      },
+      "password": {
+        "title": "Password",
+        "description": "Password for HTTP basic authentication.",
+        "type": "string"
+      },
+      "tls_skip_verify": {
+        "title": "Skip TLS verification",
+        "description": "Skip verification of the server certificate chain and hostname.",
+        "type": "boolean",
+        "default": false
+      },
+      "tls_ca": {
+        "title": "TLS CA",
+        "description": "Path to a CA bundle used to verify the server certificate. Leave empty to use the system trust store.",
+        "type": "string",
+        "pattern": "^$|^/"
+      },
+      "tls_cert": {
+        "title": "TLS client certificate",
+        "description": "Path to a client certificate file for mutual TLS. Requires a client key.",
+        "type": "string",
+        "pattern": "^$|^/"
+      },
+      "tls_key": {
+        "title": "TLS client key",
+        "description": "Path to the client key file for mutual TLS. Requires a client certificate.",
+        "type": "string",
+        "pattern": "^$|^/"
+      },
+      "proxy_url": {
+        "title": "Proxy URL",
+        "description": "HTTP proxy URL. Leave empty to use the proxy environment variables.",
+        "type": "string"
+      },
+      "proxy_username": {
+        "title": "Proxy username",
+        "description": "Username for proxy authentication.",
+        "type": "string"
+      },
+      "proxy_password": {
+        "title": "Proxy password",
+        "description": "Password for proxy authentication.",
+        "type": "string"
+      },
+      "update_every": {
+        "title": "Update every",
+        "description": "Data collection interval, in seconds.",
+        "type": "integer",
+        "minimum": 1,
+        "default": 2
+      },
+      "autodetection_retry": {
+        "title": "Detection retry",
+        "description": "How often to retry the initial connection when the job fails to start, in seconds. Zero disables retries.",
+        "type": "integer",
+        "minimum": 1,
+        "default": 0
+      },
+      "vnode": {
+        "title": "Virtual node",
+        "description": "Associates this job with a [Virtual Node](https://learn.netdata.cloud/docs/netdata-agent/configuration/organize-systems-metrics-and-alerts#virtual-nodes).",
+        "type": "string"
+      },
+      "ha": {
+        "title": "High availability",
+        "description": "Share this job with the other Netdata Agents of a high availability group: one Agent collects it at a time, and another takes over when that Agent stops. Experimental: it needs the high availability plugin (`ha.plugin`) on every Agent of the group.",
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "description": "Collect this job from one Agent of the group at a time. Every Agent of the group needs the same job.",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Unit name",
+            "description": "Optional. Jobs with the same unit name move between Agents together. Set the same name on every Agent. Leave empty to identify the job automatically.",
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z0-9._-]+$"
+          },
+          "group": {
+            "title": "Group",
+            "description": "Optional. The high availability group to use when this Agent runs more than one.",
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "type": "object"
+            },
+            "then": {
+              "required": [
+                "enabled"
+              ]
+            }
+          }
+        ]
+      },
+      "not_follow_redirects": {
+        "title": "Reject redirects",
+        "description": "Treat a redirect as an error instead of following it.",
+        "type": "boolean",
+        "default": false
+      },
+      "bearer_token_file": {
+        "title": "Bearer token file",
+        "description": "Path to a file with a bearer token for HTTP authentication. It takes priority over the username and password.",
+        "type": "string"
+      },
+      "force_http2": {
+        "title": "Force HTTP/2",
+        "description": "Use HTTP/2 for every request, over plain TCP (h2c) when the URL starts with `http://`.",
+        "type": "boolean",
+        "default": false
+      },
+      "method": {
+        "title": "Method",
+        "type": "string"
+      },
+      "body": {
+        "title": "Body",
+        "type": "string"
+      }
+    },
+    "required": [
+      "url"
+    ],
+    "allOf": [
+      {
+        "if": {
+          "properties": {
+            "vnode": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "vnode"
+          ]
+        },
+        "then": {
+          "properties": {
+            "ha": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "uiSchema": {
+    "ui:flavour": "tabs",
+    "ui:options": {
+      "tabs": [
+        {
+          "title": "Target",
+          "fields": [
+            "url",
+            "timeout"
+          ]
+        },
+        {
+          "title": "Auth",
+          "fields": [
+            "headers",
+            "username",
+            "password"
+          ]
+        },
+        {
+          "title": "TLS",
+          "fields": [
+            "tls_skip_verify",
+            "tls_ca",
+            "tls_cert",
+            "tls_key"
+          ]
+        },
+        {
+          "title": "Proxy",
+          "fields": [
+            "proxy_url",
+            "proxy_username",
+            "proxy_password"
+          ]
+        },
+        {
+          "title": "Collection",
+          "fields": [
+            "update_every",
+            "autodetection_retry"
+          ]
+        },
+        {
+          "title": "Virtual Node",
+          "fields": [
+            "vnode",
+            "ha"
+          ]
+        }
+      ]
+    },
+    "url": {
+      "ui:help": "The address of the `webserver()` directive in the DNSdist configuration (`listen_addresses` in YAML), often port 8083. Netdata adds `/jsonstat?command=stats`, so leave out the path, unless a reverse proxy serves DNSdist under one. DNSdist serves plain HTTP: use `https://` only for a reverse proxy that adds TLS."
+    },
+    "timeout": {
+      "ui:help": "Accepts decimals, for example `1.5`."
+    },
+    "headers": {
+      "ui:help": "DNSdist accepts its API key (`apiKey` in `setWebserverConfig`) in this header. Instead, you can set the web server password in `username` and `password`; one of the two is enough."
+    },
+    "username": {
+      "ui:help": "DNSdist checks only the password, but rejects an empty user name: enter any name, such as `netdata`. A password that contains `:` never matches: use the API key instead."
+    },
+    "password": {
+      "ui:widget": "password"
+    },
+    "proxy_url": {
+      "ui:placeholder": "http://proxy.example.com:3128"
+    },
+    "proxy_username": {
+      "ui:help": "The user name and password replace any credentials in the proxy URL and in the proxy environment variables."
+    },
+    "proxy_password": {
+      "ui:widget": "password"
+    },
+    "vnode": {
+      "ui:placeholder": "dns-edge",
+      "ui:help": "Charts of this job appear under the Virtual Node instead of this host. Define the Virtual Node in `vnodes.conf` first, then enter its name here."
+    },
+    "ha": {
+      "ui:help": "If the job's `vnode` option names a virtual node, the job is shared through that node: set high availability on the virtual node and leave this section empty. Otherwise set it here, also for a job that creates its own node. How this collector identifies a job is on its integration page.",
+      "ui:order": [
+        "enabled",
+        "name",
+        "group"
+      ],
+      "group": {
+        "ui:placeholder": "dc1"
+      }
+    },
+    "not_follow_redirects": {
+      "ui:widget": "hidden"
+    },
+    "bearer_token_file": {
+      "ui:widget": "hidden"
+    },
+    "force_http2": {
+      "ui:widget": "hidden"
+    },
+    "method": {
+      "ui:widget": "hidden"
+    },
+    "body": {
+      "ui:widget": "hidden"
+    }
+  }
+}

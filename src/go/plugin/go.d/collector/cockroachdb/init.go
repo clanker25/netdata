@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package cockroachdb
+
+import (
+	"context"
+
+	"github.com/netdata/netdata/go/plugins/pkg/prometheus"
+	"github.com/netdata/netdata/go/plugins/pkg/web"
+)
+
+func (c *Collector) initPrometheusClient(ctx context.Context) (prometheus.Prometheus, error) {
+	client, err := web.NewHTTPClient(ctx, c.ClientConfig)
+	if err != nil {
+		return nil, err
+	}
+	return prometheus.New(client, c.RequestConfig), nil
+}

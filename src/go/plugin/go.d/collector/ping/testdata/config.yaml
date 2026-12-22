@@ -1,0 +1,14 @@
+vnode: "ok"
+update_every: 123
+autodetection_retry: 123
+hosts:
+  - "ok"
+network: "ok"
+privileged: yes
+packets: 122
+payload_size: 8972
+do_not_fragment: yes
+interval: 123.123
+interface: "ok"
+jitter_ewma_samples: 123
+jitter_sma_window: 123

@@ -1,0 +1,735 @@
+plugin_name: go.d.plugin
+modules:
+  - meta:
+      id: collector-go.d.plugin-oracledb
+      plugin_name: go.d.plugin
+      module_name: oracledb
+      monitored_instance:
+        name: Oracle DB
+        link: https://www.oracle.com/database/
+        categories:
+          - data-collection.databases
+        icon_filename: oracle.svg
+      related_resources:
+        integrations:
+          list: []
+      info_provided_to_referring_integrations:
+        description: ""
+      keywords:
+        - oracle
+        - oracle database
+        - oracle db
+        - oracledb
+        - oracle rdbms
+        - tablespace
+        - pluggable database
+        - container database
+    overview:
+      multi_instance: true
+      data_collection:
+        metrics_description: |
+          Monitor Oracle Database sessions, workload, I/O, cache efficiency, wait classes, and tablespace space usage.
+          Charts cover the session count and limit, average active sessions, logons, parses, executions, commits and
+          rollbacks, physical reads and writes, sorts and table scans, buffer, cursor, library and row cache hit
+          ratios, SQL response time, the average number of sessions waiting in each wait class, and the used and
+          available space of every permanent and undo tablespace.
+
+          A job monitors the database it connects to. Connected to a non-container database, it charts the whole
+          database. Connected to the root of a container database (CDB), it charts the activity, sessions, and wait
+          classes of the whole instance, but only the root's own tablespaces. Connected to a pluggable database (PDB),
+          it charts that PDB's own activity, wait classes, and tablespaces (see Limits for the charts that stay empty
+          there). To see the tablespaces of every PDB, add a job per PDB.
+
+          Two Functions add on-demand troubleshooting from the dashboard: `top-queries` lists the SQL statements with
+          the highest totals in the shared pool, and `running-queries` lists the statements user sessions are running
+          right now. See Live Data below.
+        method_description: |
+          The collector connects to the Oracle listener over TCP, or over TLS when the `dsn` asks for it, and signs in
+          with the user and password in `dsn`. It needs no Oracle Client libraries on the Agent host.
+
+          Every `update_every` seconds it runs four read-only queries, each bounded by `timeout`:
+
+          | Area | Views |
+          |:-----|:------|
+          | Sessions, ratios, response time | `V$SYSMETRIC`, or `V$CON_SYSMETRIC` in a PDB on Oracle Database 12.2 or later |
+          | Logons, activity, I/O, sorts, table scans, enqueue timeouts, global cache | `V$SYSSTAT` |
+          | Wait classes | `V$SYSTEM_WAIT_CLASS` |
+          | Tablespaces | `DBA_TABLESPACES`, `DBA_DATA_FILES`, `DBA_TEMP_FILES`, `DBA_FREE_SPACE`, `DBA_UNDO_EXTENTS`, `V$TEMP_SPACE_HEADER` |
+
+          Once per job, before the first of them, it reads the release from `V$INSTANCE` and the container it is
+          connected to.
+
+          The job keeps one database session open, and a second one when a Function runs during a collection. It
+          replaces each session after 10 minutes, so audit logs show a logon of the monitoring user at that interval.
+          The collector never writes to the database: it creates no objects and changes no settings.
+      default_behavior:
+        auto_detection:
+          description: |
+            Service discovery creates a job automatically when it finds an Oracle listener:
+
+            - `net_listeners` (rule in `go.d/sd/net_listeners.conf`): a `tnslsnr` process listening on port 1521 or
+              2484 on this host. The job is named `local`.
+            - `docker` (rule in `go.d/sd/docker.conf`): a container from the `oracle/database` image that exposes port
+              1521 or 2484. The job is named `docker_` followed by the container name.
+
+            On port 2484 the job uses TLS without certificate verification. A discovered job connects with placeholder
+            credentials to the service `XE`, so it fails to start until you define a job with the same name in
+            `go.d/oracledb.conf` or in the dashboard, with your user, password, and service name. Your job replaces the
+            discovered one.
+        limits:
+          description: |
+            - Oracle refreshes the session, average active session, ratio, and response time metrics once a minute, so
+              their charts change once a minute whatever `update_every` is.
+            - Oracle keeps fewer of these metrics per PDB. A job connected to a PDB has empty session limit and
+              library and row cache hit ratio charts, and on Oracle Database 21c empty buffer and cursor cache hit
+              ratios too. A job for the CDB root charts them for the whole instance.
+            - Oracle adds wait time in steps: a session waiting for a row lock adds 3 seconds every 3 seconds. Such a
+              session shows as 3 waiting sessions every third second rather than 1 all the time. Averages over longer
+              periods are exact.
+            - Temporary tablespaces are not charted.
+            - Tablespaces whose names produce the same chart ID share a single set of charts. Netdata replaces spaces,
+              periods and backslashes with underscores and removes apostrophes from chart IDs. For example, `A.B` and
+              `A_B` share charts. Netdata adds their byte counts and their utilization percentages, so reported
+              utilization can exceed 100%.
+            - `top-queries` and `running-queries` return at most `functions.top_queries.limit` and
+              `functions.running_queries.limit` statements (500 each). Oracle keeps the first 1000 characters of each
+              statement's text.
+            - In the CDB root, the Functions show the root's own statements and sessions. Use a job per PDB to see
+              those of the PDB.
+        performance_impact:
+          description: |
+            Negligible on the Agent host. On the database, each collection runs four read-only queries. Three read
+            in-memory statistics views; the tablespace query reads the data dictionary, and its cost grows with the
+            number of data files, free space extents, and undo extents. With the default `update_every` of 1 second
+            these queries run every second; raise `update_every` to lower the rate.
+
+            Functions run only when someone opens them. `top-queries` sorts every statement in the shared pool and
+            `running-queries` reads the sessions of the database; both are bounded by their `timeout`. Set
+            `functions.<name>.disabled: yes` for a Function you do not need.
+      additional_permissions:
+        description: |
+          The monitoring user needs these grants in the database or container the job connects to:
+
+          | Grant | Needed for |
+          |:------|:-----------|
+          | `CREATE SESSION` | Connecting |
+          | `SELECT_CATALOG_ROLE` | All metrics and both Functions |
+
+          The user only reads. No DBA role, `ALTER`, or write privilege is needed.
+      supported_platforms:
+        include: []
+        exclude: []
+    setup:
+      prerequisites:
+        list:
+          - title: Create a read-only monitoring user
+            description: |
+              Connect as an administrator to the database the job will monitor and create a user that can read the
+              statistics and dictionary views. In a non-container database or a PDB:
+
+              ```sql
+              CREATE USER netdata IDENTIFIED BY "<password>";
+              GRANT CREATE SESSION TO netdata;
+              GRANT SELECT_CATALOG_ROLE TO netdata;
+              ```
+
+              To monitor a whole container database from its root, create a common user instead, whose name starts
+              with `C##`:
+
+              ```sql
+              CREATE USER c##netdata IDENTIFIED BY "<password>" CONTAINER=ALL;
+              GRANT CREATE SESSION, SELECT_CATALOG_ROLE TO c##netdata CONTAINER=ALL;
+              ```
+
+              Verify by connecting as the new user and running:
+
+              ```sql
+              SELECT COUNT(*) FROM v$sysstat;
+              SELECT COUNT(*) FROM dba_tablespaces;
+              ```
+
+              Both return a count. `ORA-00942` means the role is missing.
+      configuration:
+        file:
+          name: go.d/oracledb.conf
+        options:
+          description: |
+            The following options can be defined globally: update_every, autodetection_retry.
+          folding:
+            title: Config options
+            enabled: true
+          list:
+            - name: update_every
+              description: Data collection interval, in seconds.
+              default_value: 1
+              required: false
+              group: Base
+            - name: autodetection_retry
+              description: How often to retry the initial connection when the job fails to start, in seconds. Zero disables retries.
+              default_value: 0
+              required: true
+              group: Base
+            - name: dsn
+              description: "Connection string of the database, such as `oracle://netdata:password@127.0.0.1:1521/FREEPDB1`: user, password, listener address and port, and service name."
+              default_value: ""
+              required: true
+              group: Base
+              detailed_description: |
+                The port is required. Percent-encode special characters in the user and password: the `#` of a common
+                user is `%23`, so `c##netdata` becomes `c%23%23netdata`. Options follow `?` and are joined with `&`:
+
+                | Option | Effect |
+                |:-------|:-------|
+                | `SID=ORCL` | Connect to an instance by SID instead of a service name; leave the service out of the path (`127.0.0.1:1521/?SID=ORCL`). |
+                | `SSL=true` | Connect over TLS. The server certificate is verified against the system certificate authorities. |
+                | `WALLET=/path/to/wallet` | Verify the server certificate against the certificates of an Oracle auto-login wallet instead: the directory that holds `cwallet.sso`. |
+                | `SSL VERIFY=false` | Skip certificate verification. Use only for test servers. |
+            - name: timeout
+              description: Query timeout, in seconds.
+              default_value: 2
+              required: true
+              group: Base
+            - name: vnode
+              description: Associates this job with a [Virtual Node](https://learn.netdata.cloud/docs/netdata-agent/configuration/organize-systems-metrics-and-alerts#virtual-nodes).
+              default_value: ""
+              required: false
+              group: Base
+            - name: ha
+              description: "Share this job with the other Netdata Agents of a high availability group: one Agent collects it at a time, and another takes over when that Agent stops. Experimental: it needs the high availability plugin (`ha.plugin`) on every Agent of the group."
+              default_value: ""
+              required: false
+              group: Base
+              detailed_description: |
+                A job is identified by the host and port in `dsn` and the SID or service name it connects to. A DSN that
+                names its servers with the `connStr` or `server` option is identified by the job name.
+            - name: functions.top_queries.disabled
+              description: Turns off the `top-queries` Function.
+              default_value: false
+              required: false
+              group: Functions
+            - name: functions.top_queries.timeout
+              description: Query timeout for `top-queries` requests, in seconds. Zero uses the job `timeout`.
+              default_value: ""
+              required: true
+              group: Functions
+            - name: functions.top_queries.limit
+              description: Maximum number of statements `top-queries` returns. Zero uses the built-in 500.
+              default_value: 500
+              required: false
+              group: Functions
+            - name: functions.running_queries.disabled
+              description: Turns off the `running-queries` Function.
+              default_value: true
+              required: false
+              group: Functions
+            - name: functions.running_queries.timeout
+              description: Query timeout for `running-queries` requests, in seconds. Zero uses the job `timeout`.
+              default_value: ""
+              required: false
+              group: Functions
+            - name: functions.running_queries.limit
+              description: Maximum number of statements `running-queries` returns. Zero uses the built-in 500.
+              default_value: 500
+              required: false
+              group: Functions
+        examples:
+          folding:
+            title: Config
+            enabled: false
+          list:
+            - name: Basic
+              description: A pluggable database or a non-container database on the same host.
+              config: |
+                jobs:
+                  - name: local
+                    dsn: oracle://netdata:${env+urienc:ORACLE_PASSWORD}@127.0.0.1:1521/FREEPDB1
+            - name: Whole container database
+              description: |
+                Connect to the CDB root with a common user to chart the activity, sessions, and wait classes of the
+                whole instance. The `#` characters of the user name are percent-encoded.
+              config: |
+                jobs:
+                  - name: cdb
+                    dsn: oracle://c%23%23netdata:${env+urienc:ORACLE_PASSWORD}@127.0.0.1:1521/FREE
+            - name: Connect by SID
+              description: An instance that is reached by its SID rather than a service name.
+              config: |
+                jobs:
+                  - name: local
+                    dsn: oracle://netdata:${env+urienc:ORACLE_PASSWORD}@127.0.0.1:1521/?SID=ORCL
+            - name: TLS connection
+              description: A listener that accepts TLS (TCPS) connections, with a certificate the Agent host trusts.
+              config: |
+                jobs:
+                  - name: remote
+                    dsn: 'oracle://netdata:${env+urienc:ORACLE_PASSWORD}@db.example.com:2484/FREEPDB1?SSL=true'
+            - name: TLS with an Oracle wallet
+              description: |
+                A listener whose certificate is signed by an authority stored in an Oracle wallet on the Agent host.
+              config: |
+                jobs:
+                  - name: remote
+                    dsn: 'oracle://netdata:${env+urienc:ORACLE_PASSWORD}@db.example.com:2484/FREEPDB1?SSL=true&WALLET=/etc/netdata/oracle-wallet'
+            - name: Multi-instance
+              description: |
+                > **Note**: When you define multiple jobs, their names must be unique.
+
+                Local and remote instances.
+              config: |
+                jobs:
+                  - name: local
+                    dsn: oracle://netdata:${env+urienc:ORACLE_PASSWORD}@127.0.0.1:1521/FREEPDB1
+
+                  - name: remote
+                    dsn: oracle://netdata:${env+urienc:ORACLE_REMOTE_PASSWORD}@203.0.113.10:1521/ORCLPDB1
+    troubleshooting:
+      errors:
+        list:
+          - error: "`check failed: ping Oracle: dial tcp 127.0.0.1:1521: connect: connection refused`"
+            when: |
+              At job start. The message names the address the collector dialed.
+            cause: |
+              No listener accepts connections at the address and port in `dsn`: the listener is stopped, listens on
+              another port or address, or a firewall rejects the connection.
+            fix: |
+              Check the listener with `lsnrctl status` on the database host and point `dsn` at an address and port it
+              listens on.
+          - error: "`check failed: ping Oracle: dial tcp 192.0.2.10:1521: i/o timeout`"
+            cause: |
+              Nothing answered at that address within `timeout`: the host is unreachable or a firewall drops the
+              connection.
+            fix: |
+              Check the route and firewall between the Agent host and the database host, and that the listener port is
+              open.
+          - error: "`check failed: ping Oracle: ORA-12514: TNS:listener does not currently know of service requested in connect descriptor`"
+            when: |
+              Also for a discovered job: it asks for the service `XE`, the default service of Oracle Database Express
+              Edition.
+            cause: |
+              The listener does not serve the service name in the path of `dsn`.
+            fix: |
+              Use a service name from `lsnrctl services` on the database host, such as `FREEPDB1` or `ORCLPDB1`. For a
+              discovered job, define a job with the same name and the right service name.
+          - error: "`check failed: ping Oracle: ORA-01017: invalid credential or not authorized; logon denied`"
+            when: |
+              The log line continues with `error occur at position: 0`. Also for a discovered job on a server that has
+              the service `XE`: it signs in with placeholder credentials.
+            cause: |
+              The user or password in `dsn` is wrong, or the user exists in another container than the one the service
+              name points to.
+            fix: |
+              Check the credentials with `sqlplus` against the same service name. Percent-encode special characters of
+              the password in `dsn`, or keep it in an environment variable with `${env+urienc:ORACLE_PASSWORD}`.
+          - error: "`check failed: ping Oracle: ORA-28000: The account is locked; login denied.`"
+            cause: |
+              The monitoring user is locked, for example after too many failed logins with a wrong password.
+            fix: |
+              Fix the password in `dsn` first, then unlock the user: `ALTER USER netdata ACCOUNT UNLOCK;`.
+              Then restart the job or Netdata: a job that failed to start does not try again by itself unless
+              `autodetection_retry` is set.
+          - error: "`check failed: ping Oracle: ORA-28001: The account has expired. The password must be changed.`"
+            cause: |
+              The monitoring user's password reached the lifetime of its profile.
+            fix: |
+              Set a new password with `ALTER USER netdata IDENTIFIED BY "<password>";` and update `dsn`. To stop it from
+              expiring, assign the user a profile whose `PASSWORD_LIFE_TIME` fits your password policy.
+              Then restart the job or Netdata: a job that failed to start does not try again by itself unless
+              `autodetection_retry` is set.
+          - error: "`check failed: collect system metrics: read version: ORA-00942: table or view \"SYS\".\"V_$INSTANCE\" does not exist`"
+            when: |
+              At job start, right after the connection succeeded. Releases before 23ai print `ORA-00942: table or view
+              does not exist`.
+            cause: |
+              The monitoring user cannot read the statistics views.
+            fix: |
+              Grant the catalog role as described under Prerequisites: `GRANT SELECT_CATALOG_ROLE TO netdata;`.
+              Then restart the job or Netdata: a job that failed to start does not try again by itself unless
+              `autodetection_retry` is set.
+          - error: "`init failed: invalid oracle DSN: expected oracle://user:password@host:port/service[?option=value], with special characters in the user name and password percent-encoded`"
+            cause: |
+              `dsn` is not an `oracle://` URL, lacks the port, has unencoded special characters in the user or
+              password, or names an option the driver does not know.
+            fix: |
+              Write it as `oracle://user:password@host:1521/service`, with the port, and percent-encode characters such
+              as `#`, `@`, `/` and `:` in the user and password.
+          - error: "`init failed: invalid oracle DSN: open /etc/netdata/oracle-wallet/cwallet.sso: no such file or directory`"
+            when: |
+              The `dsn` sets `WALLET`. The message ends with `permission denied` when the file exists but the Agent
+              cannot read it.
+            cause: |
+              The `WALLET` directory holds no auto-login wallet file, `cwallet.sso`, that the Agent can read.
+            fix: |
+              Point `WALLET` at the directory that holds `cwallet.sso`, and let the `netdata` user read the directory
+              and the file.
+          - error: Session limit and cache hit ratio charts stay empty
+            when: |
+              The job connects to a pluggable database.
+            cause: |
+              Oracle does not keep these metrics per PDB in `V$CON_SYSMETRIC`: never the session limit and the library
+              and row cache hit ratios, and on Oracle Database 21c not the buffer and cursor cache hit ratios either.
+            fix: |
+              Add a job that connects to the CDB root with a common user, as in the "Whole container database" example,
+              for the values of the whole instance. Keep the PDB job for the PDB's own metrics.
+          - error: Top Queries and Running Queries show only the root's statements
+            when: |
+              The job connects to the CDB root with a common user.
+            cause: |
+              A common user in the root sees the statements and sessions of the root only.
+            fix: |
+              Add a job for each PDB whose statements you want to see, as in the "Basic" example, and open the
+              Functions of that job.
+          - error: "`job output: collector lifecycle failed; resolved configuration details redacted`"
+            when: |
+              `dsn` has a secret reference, such as `${env+urienc:ORACLE_PASSWORD}`.
+            cause: |
+              The job failed for another reason on this list. Netdata hides the message, because it could contain the
+              secret.
+            fix: |
+              Connect from the Netdata host with `sqlplus` and the address, service, and user in `dsn`, and run the
+              verification queries of [Create a read-only monitoring user](#create-a-read-only-monitoring-user). If
+              Netdata cannot read the secret itself, see [secrets management](/src/collectors/SECRETS.md#troubleshooting).
+    functions:
+      description: |
+        Two Functions show what the database is running, on demand from the dashboard. They read the statements and
+        sessions of the database or container the job connects to.
+      list:
+        - id: top-queries
+          name: Top Queries
+          description: |
+            Lists the SQL statements in the shared pool with the highest totals, from
+            [V$SQLSTATS](https://docs.oracle.com/en/database/oracle/oracle-database/23/refrn/V-SQLSTATS.html): executions,
+            elapsed and CPU time, buffer gets, disk reads, and rows processed since each statement was loaded. Use it to
+            find the statements that cost the most time or I/O, and those run so often that small savings add up.
+          parameters:
+            - id: __job
+              name: Instance
+              type: select
+              description: Select the Oracle DB collection job.
+              required: false
+              default: First available job
+              options: []
+            - id: __sort
+              name: Filter By
+              description: The column that ranks the statements; the highest are returned, up to `functions.top_queries.limit`.
+              type: select
+              required: true
+              default: totalTime
+              options: []
+          returns:
+            description: One row per statement in the shared pool, with totals across its executions.
+            columns:
+              - name: SQL ID
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "Identifier of the statement, for `V$SQL` and execution plan views."
+              - name: Query
+                type: string
+                unit: ""
+                description: "Statement text: the first 1000 characters, as Oracle keeps them."
+              - name: Schema
+                type: string
+                unit: ""
+                description: "Schema the statement was parsed in or, when the server's `V$SQLSTATS` does not record it, the user who last ran it."
+              - name: Executions
+                type: integer
+                unit: ""
+                description: "Number of executions."
+              - name: Total Time
+                type: duration
+                unit: "milliseconds"
+                description: "Elapsed time of all executions."
+              - name: Avg Time
+                type: duration
+                unit: "milliseconds"
+                description: "Elapsed time per execution."
+              - name: CPU Time
+                type: duration
+                unit: "milliseconds"
+                description: "CPU time of all executions. Much lower than the total time means the statement mostly waits, for example for I/O or locks."
+              - name: Buffer Gets
+                type: integer
+                unit: ""
+                description: "Logical reads from the buffer cache."
+              - name: Disk Reads
+                type: integer
+                unit: ""
+                description: "Physical reads from disk."
+              - name: Rows Processed
+                type: integer
+                unit: ""
+                description: "Rows returned or changed."
+              - name: Parse Calls
+                type: integer
+                unit: ""
+                visibility: hidden
+                description: "Parse calls. Close to the executions count often means the application does not reuse statements."
+              - name: Module
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "Module the application set with `DBMS_APPLICATION_INFO`. Present when the server's `V$SQLSTATS` has a `MODULE` column; Oracle Database 23ai does not."
+              - name: Action
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "Action the application set with `DBMS_APPLICATION_INFO`. Present when the server's `V$SQLSTATS` has an `ACTION` column; Oracle Database 23ai does not."
+              - name: Last Active
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "When the statement last ran."
+          performance: |
+            Each request checks the columns of `V$SQLSTATS` and runs one query that sorts every statement in the shared pool by the selected column, so its cost grows with the number of cached statements. Limited by `functions.top_queries.timeout`.
+          security: |
+            Query text can hold literal values, such as personal data in conditions or inserted values. Restrict access to authorized people, or turn the Function off with `functions.top_queries.disabled`.
+          prerequisites:
+            list: []
+          availability: |
+            Needs Oracle Database 12c or later. Offered for jobs that are running. Returns HTTP 503 when the Function is turned off, HTTP 500 when the query fails, and HTTP 504 when the query exceeds `functions.top_queries.timeout`.
+          require_cloud: true
+        - id: running-queries
+          name: Running Queries
+          description: |
+            Lists the SQL statements that user sessions are running right now, from
+            [V$SESSION](https://docs.oracle.com/en/database/oracle/oracle-database/23/refrn/V-SESSION.html) and `V$SQL`,
+            longest running first. Use it to find a statement that holds up an application, and the session, program, and
+            machine that runs it.
+          parameters:
+            - id: __job
+              name: Instance
+              type: select
+              description: Select the Oracle DB collection job.
+              required: false
+              default: First available job
+              options: []
+            - id: __sort
+              name: Filter By
+              description: The column that ranks the sessions, highest first. Elapsed time shows the longest-running statements first.
+              type: select
+              required: false
+              default: lastCallMs
+              options: []
+          returns:
+            description: One row per active user session that is running a statement.
+            columns:
+              - name: Session
+                type: string
+                unit: ""
+                description: "Session as `SID,SERIAL#`, the form `ALTER SYSTEM KILL SESSION` takes."
+              - name: User
+                type: string
+                unit: ""
+                description: "Database user of the session."
+              - name: Status
+                type: string
+                unit: ""
+                description: "Session status, always `ACTIVE`."
+              - name: Type
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "Session type, always `USER`."
+              - name: SQL ID
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "Identifier of the running statement."
+              - name: Query
+                type: string
+                unit: ""
+                description: "Statement text: the first 1000 characters, as Oracle keeps them."
+              - name: Elapsed
+                type: duration
+                unit: "milliseconds"
+                description: "Time since the session's current call started, in whole seconds."
+              - name: SQL Exec Start
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "When the current execution started."
+              - name: Module
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "Module the application set with `DBMS_APPLICATION_INFO`."
+              - name: Action
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "Action the application set with `DBMS_APPLICATION_INFO`."
+              - name: Program
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "Client program of the session, such as `sqlplus` or `JDBC Thin Client`."
+              - name: Machine
+                type: string
+                unit: ""
+                visibility: hidden
+                description: "Client host name of the session."
+          performance: |
+            One query per request over the database's sessions, joined with the statement each one runs. Limited by `functions.running_queries.timeout`.
+          security: |
+            Query text can hold literal values, such as personal data in conditions or inserted values. Restrict access to authorized people, or turn the Function off with `functions.running_queries.disabled`.
+          prerequisites:
+            list: []
+          availability: |
+            Needs Oracle Database 12c or later. Offered for jobs that are running. Returns HTTP 503 when the Function is turned off, HTTP 500 when the query fails, and HTTP 504 when the query exceeds `functions.running_queries.timeout`.
+          require_cloud: true
+    metrics:
+      folding:
+        title: Metrics
+        enabled: false
+      description: |
+        Charts describe the database or container the job connects to. A value Oracle did not report leaves a gap,
+        not a zero.
+
+        Tablespace usage counts used space against the size the tablespace's data files can reach: their autoextend
+        maximum, or their current size when autoextend is off. Available space is that size minus the used space. In
+        an undo tablespace, only undo that new transactions cannot reuse counts as used: undo of active transactions,
+        and unexpired undo when the tablespace has `RETENTION GUARANTEE`. Oracle reuses expired undo, and unexpired
+        undo without the guarantee, so it counts as available.
+
+        A wait class chart shows the average number of sessions waiting in that class: one session waiting all the
+        time counts as 1.
+      availability: []
+      scopes:
+        - name: global
+          description: The database or container the job connects to.
+          labels: []
+          metrics:
+            - name: oracledb.sessions
+              description: Sessions
+              unit: sessions
+              chart_type: line
+              dimensions:
+                - name: sessions
+            - name: oracledb.average_active_sessions
+              description: Average Active Sessions
+              unit: sessions
+              chart_type: line
+              dimensions:
+                - name: active
+            - name: oracledb.sessions_utilization
+              description: Sessions Limit %
+              unit: percent
+              chart_type: area
+              dimensions:
+                - name: session_limit
+            - name: oracledb.current_logons
+              description: Current Logons
+              unit: logons
+              chart_type: line
+              dimensions:
+                - name: logons
+            - name: oracledb.logons
+              description: Logons
+              unit: logons/s
+              chart_type: line
+              dimensions:
+                - name: logons
+            - name: oracledb.database_wait_time_ratio
+              description: Database Wait Time Ratio
+              unit: percent
+              chart_type: area
+              dimensions:
+                - name: db_wait_time
+            - name: oracledb.sql_service_response_time
+              description: SQL Service Response Time
+              unit: seconds
+              chart_type: line
+              dimensions:
+                - name: sql_resp_time
+            - name: oracledb.enqueue_timeouts
+              description: Enqueue Timeouts
+              unit: timeouts/s
+              chart_type: line
+              dimensions:
+                - name: enqueue
+            - name: oracledb.disk_io
+              description: Disk IO
+              unit: bytes/s
+              chart_type: area
+              dimensions:
+                - name: read
+                - name: written
+            - name: oracledb.disk_iops
+              description: Disk IOPS
+              unit: operations/s
+              chart_type: line
+              dimensions:
+                - name: read
+                - name: write
+            - name: oracledb.sorts
+              description: Sorts
+              unit: sorts/s
+              chart_type: line
+              dimensions:
+                - name: memory
+                - name: disk
+            - name: oracledb.table_scans
+              description: Table Scans
+              unit: scans/s
+              chart_type: line
+              dimensions:
+                - name: short_table
+                - name: long_table
+            - name: oracledb.cache_hit_ratio
+              description: Cache Hit Ratio
+              unit: percent
+              chart_type: line
+              dimensions:
+                - name: buffer
+                - name: cursor
+                - name: library
+                - name: row
+            - name: oracledb.global_cache_blocks
+              description: Global Cache Blocks
+              unit: blocks/s
+              chart_type: line
+              dimensions:
+                - name: corrupted
+                - name: lost
+            - name: oracledb.activity
+              description: Activities
+              unit: events/s
+              chart_type: line
+              dimensions:
+                - name: parse
+                - name: execute
+                - name: user_commits
+                - name: user_rollbacks
+        - name: tablespace
+          description: A permanent or undo tablespace of the database or container the job connects to.
+          labels:
+            - name: tablespace
+              description: Tablespace name, such as `USERS`.
+            - name: autoextend_status
+              description: Whether the tablespace's data files can grow on their own, `enabled` (all of them), `disabled` (none) or `mixed`.
+          metrics:
+            - name: oracledb.tablespace_utilization
+              description: Tablespace Utilization
+              unit: percent
+              chart_type: area
+              dimensions:
+                - name: utilization
+            - name: oracledb.tablespace_usage
+              description: Tablespace Usage
+              unit: bytes
+              chart_type: stacked
+              dimensions:
+                - name: avail
+                - name: used
+        - name: wait class
+          description: A non-idle [wait class](https://docs.oracle.com/en/database/oracle/oracle-database/23/refrn/classes-of-wait-events.html) of the database or container the job connects to. In the CDB root it covers the whole instance.
+          labels:
+            - name: wait_class
+              description: Wait class name, such as `User I/O` or `Commit`.
+          metrics:
+            - name: oracledb.wait_class_wait_time
+              description: Average Waiting Sessions
+              unit: sessions
+              chart_type: line
+              dimensions:
+                - name: wait_time

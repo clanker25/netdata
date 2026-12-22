@@ -1,0 +1,389 @@
+{
+  "jsonSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Elasticsearch collector configuration.",
+    "type": "object",
+    "properties": {
+      "url": {
+        "title": "URL",
+        "description": "URL of the Elasticsearch or OpenSearch REST API.",
+        "type": "string",
+        "default": "http://127.0.0.1:9200",
+        "format": "uri"
+      },
+      "timeout": {
+        "title": "Timeout",
+        "description": "HTTP request timeout, in seconds.",
+        "type": "number",
+        "minimum": 0.5,
+        "default": 2
+      },
+      "username": {
+        "title": "Username",
+        "description": "Username for HTTP basic authentication.",
+        "type": "string"
+      },
+      "password": {
+        "title": "Password",
+        "description": "Password for HTTP basic authentication.",
+        "type": "string"
+      },
+      "tls_skip_verify": {
+        "title": "Skip TLS verification",
+        "description": "Skip verification of the server certificate chain and hostname.",
+        "type": "boolean",
+        "default": false
+      },
+      "tls_ca": {
+        "title": "TLS CA",
+        "description": "Path to a CA bundle used to verify the server certificate. Leave empty to use the system trust store.",
+        "type": "string",
+        "pattern": "^$|^/"
+      },
+      "tls_cert": {
+        "title": "TLS client certificate",
+        "description": "Path to a client certificate file for mutual TLS. Requires a client key.",
+        "type": "string",
+        "pattern": "^$|^/"
+      },
+      "tls_key": {
+        "title": "TLS client key",
+        "description": "Path to the client key file for mutual TLS. Requires a client certificate.",
+        "type": "string",
+        "pattern": "^$|^/"
+      },
+      "proxy_url": {
+        "title": "Proxy URL",
+        "description": "HTTP proxy URL. Leave empty to use the proxy environment variables.",
+        "type": "string"
+      },
+      "proxy_username": {
+        "title": "Proxy username",
+        "description": "Username for proxy authentication.",
+        "type": "string"
+      },
+      "proxy_password": {
+        "title": "Proxy password",
+        "description": "Password for proxy authentication.",
+        "type": "string"
+      },
+      "headers": {
+        "title": "Headers",
+        "description": "HTTP headers to add to the request. Refer to a secret as `${env:VARIABLE}` instead of entering its value.",
+        "type": [
+          "object",
+          "null"
+        ],
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "not_follow_redirects": {
+        "title": "Reject redirects",
+        "description": "Fail when the server answers with a redirect, instead of following it.",
+        "type": "boolean",
+        "default": false
+      },
+      "cluster_mode": {
+        "title": "Cluster mode",
+        "description": "Collect the node statistics of every node in the cluster, instead of only the node that `url` points to. Index statistics are not collected in cluster mode.",
+        "type": "boolean",
+        "default": false
+      },
+      "collect_node_stats": {
+        "title": "Collect node statistics",
+        "description": "Collect indexing, search, JVM, thread pool, transport, HTTP and circuit breaker statistics of the node, or of every node in cluster mode.",
+        "type": "boolean",
+        "default": true
+      },
+      "collect_cluster_health": {
+        "title": "Collect cluster health",
+        "description": "Collect the cluster health status, node counts, shard states and pending tasks.",
+        "type": "boolean",
+        "default": true
+      },
+      "collect_cluster_stats": {
+        "title": "Collect cluster statistics",
+        "description": "Collect the cluster-wide index, shard, document, store size, query cache and node role counts.",
+        "type": "boolean",
+        "default": false
+      },
+      "collect_indices_stats": {
+        "title": "Collect index statistics",
+        "description": "Collect the health, shard count, document count and store size of every index. Not collected in cluster mode.",
+        "type": "boolean",
+        "default": false
+      },
+      "update_every": {
+        "title": "Update every",
+        "description": "Data collection interval, in seconds.",
+        "type": "integer",
+        "minimum": 1,
+        "default": 4
+      },
+      "autodetection_retry": {
+        "title": "Detection retry",
+        "description": "How often to retry the initial connection when the job fails to start, in seconds. Zero disables retries.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 1
+      },
+      "functions": {
+        "title": "Functions",
+        "description": "Settings of the interactive Functions this job exposes in the UI.",
+        "type": "object",
+        "properties": {
+          "top_queries": {
+            "title": "Top Queries",
+            "description": "Settings of the Top Queries Function, which lists the search tasks running in the cluster.",
+            "type": "object",
+            "properties": {
+              "disabled": {
+                "title": "Disabled",
+                "description": "Disable the Top Queries Function.",
+                "type": "boolean",
+                "default": false
+              },
+              "timeout": {
+                "title": "Timeout",
+                "description": "Timeout of a Top Queries request, in seconds. Zero uses the job's `timeout`, and a value above it has no effect.",
+                "type": "number",
+                "minimum": 0
+              },
+              "limit": {
+                "title": "Limit",
+                "description": "Maximum number of tasks to return. Zero uses the default (500).",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4000,
+                "default": 500
+              }
+            }
+          }
+        }
+      },
+      "vnode": {
+        "title": "Virtual node",
+        "description": "Associates this job with a [Virtual Node](https://learn.netdata.cloud/docs/netdata-agent/configuration/organize-systems-metrics-and-alerts#virtual-nodes).",
+        "type": "string"
+      },
+      "ha": {
+        "title": "High availability",
+        "description": "Share this job with the other Netdata Agents of a high availability group: one Agent collects it at a time, and another takes over when that Agent stops. Experimental: it needs the high availability plugin (`ha.plugin`) on every Agent of the group.",
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "description": "Collect this job from one Agent of the group at a time. Every Agent of the group needs the same job.",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Unit name",
+            "description": "Optional. Jobs with the same unit name move between Agents together. Set the same name on every Agent. Leave empty to identify the job automatically.",
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z0-9._-]+$"
+          },
+          "group": {
+            "title": "Group",
+            "description": "Optional. The high availability group to use when this Agent runs more than one.",
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "type": "object"
+            },
+            "then": {
+              "required": [
+                "enabled"
+              ]
+            }
+          }
+        ]
+      },
+      "bearer_token_file": {
+        "title": "Bearer token file",
+        "description": "Path to a file with a bearer token for HTTP authentication. It takes priority over the username and password.",
+        "type": "string"
+      },
+      "force_http2": {
+        "title": "Force HTTP/2",
+        "description": "Use HTTP/2 for every request, over plain TCP (h2c) when the URL starts with `http://`.",
+        "type": "boolean",
+        "default": false
+      },
+      "method": {
+        "title": "Method",
+        "type": "string"
+      },
+      "body": {
+        "title": "Body",
+        "type": "string"
+      }
+    },
+    "required": [
+      "url"
+    ],
+    "allOf": [
+      {
+        "if": {
+          "properties": {
+            "vnode": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "vnode"
+          ]
+        },
+        "then": {
+          "properties": {
+            "ha": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "uiSchema": {
+    "url": {
+      "ui:help": "Port 9200 of any node of the cluster, by default. Use `https://` when the REST API has TLS on, as with the default security setup of Elasticsearch 8 and later and of OpenSearch."
+    },
+    "timeout": {
+      "ui:help": "Accepts decimals, for example `1.5`."
+    },
+    "password": {
+      "ui:widget": "password",
+      "ui:placeholder": "${env:ELASTIC_PASSWORD}"
+    },
+    "proxy_url": {
+      "ui:placeholder": "http://proxy.example.com:3128"
+    },
+    "proxy_password": {
+      "ui:widget": "password"
+    },
+    "headers": {
+      "ui:help": "For API key authentication, add an `Authorization` header with the value `ApiKey ${env:ELASTIC_API_KEY}`."
+    },
+    "cluster_mode": {
+      "ui:help": "Turn it on for a job that monitors the whole cluster, for example from a host that does not run Elasticsearch. When Netdata runs on every node, leave it off: each node's Agent collects its own node."
+    },
+    "collect_indices_stats": {
+      "ui:help": "Every index gets its own charts, so a cluster with many indices adds many charts. Indices whose names start with a dot, such as system indices and the backing indices of data streams, are skipped."
+    },
+    "functions": {
+      "top_queries": {
+        "ui:help": "Task descriptions include the query text, which can contain literal values, including personal data."
+      }
+    },
+    "vnode": {
+      "ui:placeholder": "elasticsearch-cluster",
+      "ui:help": "Charts of this job appear under the Virtual Node instead of this host. Define the Virtual Node in `vnodes.conf` first, then enter its name here."
+    },
+    "ha": {
+      "ui:help": "If the job's `vnode` option names a virtual node, the job is shared through that node: set high availability on the virtual node and leave this section empty. Otherwise set it here, also for a job that creates its own node. How this collector identifies a job is on its integration page.",
+      "ui:order": [
+        "enabled",
+        "name",
+        "group"
+      ],
+      "group": {
+        "ui:placeholder": "dc1"
+      }
+    },
+    "bearer_token_file": {
+      "ui:widget": "hidden"
+    },
+    "force_http2": {
+      "ui:widget": "hidden"
+    },
+    "method": {
+      "ui:widget": "hidden"
+    },
+    "body": {
+      "ui:widget": "hidden"
+    },
+    "ui:flavour": "tabs",
+    "ui:options": {
+      "tabs": [
+        {
+          "title": "Target",
+          "fields": [
+            "url",
+            "timeout"
+          ]
+        },
+        {
+          "title": "Auth",
+          "fields": [
+            "username",
+            "password"
+          ]
+        },
+        {
+          "title": "TLS",
+          "fields": [
+            "tls_skip_verify",
+            "tls_ca",
+            "tls_cert",
+            "tls_key"
+          ]
+        },
+        {
+          "title": "Proxy",
+          "fields": [
+            "proxy_url",
+            "proxy_username",
+            "proxy_password"
+          ]
+        },
+        {
+          "title": "Request",
+          "fields": [
+            "headers",
+            "not_follow_redirects"
+          ]
+        },
+        {
+          "title": "Metrics",
+          "fields": [
+            "cluster_mode",
+            "collect_node_stats",
+            "collect_cluster_health",
+            "collect_cluster_stats",
+            "collect_indices_stats"
+          ]
+        },
+        {
+          "title": "Collection",
+          "fields": [
+            "update_every",
+            "autodetection_retry"
+          ]
+        },
+        {
+          "title": "Functions",
+          "fields": [
+            "functions"
+          ]
+        },
+        {
+          "title": "Virtual Node",
+          "fields": [
+            "vnode",
+            "ha"
+          ]
+        }
+      ]
+    }
+  }
+}

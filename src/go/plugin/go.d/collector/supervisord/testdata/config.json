@@ -1,0 +1,16 @@
+{
+  "vnode": "ok",
+  "update_every": 123,
+  "autodetection_retry": 124,
+  "url": "ok",
+  "timeout": 123.123,
+  "not_follow_redirects": true,
+  "proxy_url": "ok",
+  "proxy_username": "ok",
+  "proxy_password": "ok",
+  "tls_ca": "ok",
+  "tls_cert": "ok",
+  "tls_key": "ok",
+  "tls_skip_verify": false,
+  "force_http2": true
+}

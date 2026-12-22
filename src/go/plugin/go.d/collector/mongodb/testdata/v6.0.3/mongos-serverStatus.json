@@ -1,0 +1,100 @@
+{
+  "process": "mongos",
+  "opcounters": {
+    "insert": 0,
+    "query": 10,
+    "update": 1,
+    "delete": 0,
+    "getmore": 0,
+    "command": 227283
+  },
+  "connections": {
+    "current": 18,
+    "available": 838842,
+    "totalCreated": 89,
+    "active": 4,
+    "threaded": 18,
+    "exhaustIsMaster": 0,
+    "exhaustHello": 3,
+    "awaitingTopologyChanges": 4
+  },
+  "network": {
+    "bytesIn": 57943349,
+    "bytesOut": 247343709,
+    "numRequests": 227310,
+    "numSlowDNSOperations": 0,
+    "numSlowSSLOperations": 0
+  },
+  "mem": {
+    "resident": 81,
+    "virtual": 2476
+  },
+  "metrics": {
+    "cursor": {
+      "open": {}
+    }
+  },
+  "extra_info": {
+    "page_faults": 525
+  },
+  "asserts": {
+    "regular": 0,
+    "warning": 0,
+    "msg": 1,
+    "user": 352,
+    "tripwire": 0,
+    "rollovers": 0
+  },
+  "transactions": {
+    "currentActive": 1,
+    "currentInactive": 0,
+    "currentOpen": 0,
+    "totalAborted": 0,
+    "totalCommitted": 0,
+    "totalStarted": 0,
+    "commitTypes": {
+      "noShards": {
+        "initiated": 0,
+        "successful": 0,
+        "successfulDurationMicros": 0
+      },
+      "singleShard": {
+        "initiated": 0,
+        "successful": 0,
+        "successfulDurationMicros": 0
+      },
+      "singleWriteShard": {
+        "initiated": 0,
+        "successful": 0,
+        "successfulDurationMicros": 0
+      },
+      "readOnly": {
+        "initiated": 0,
+        "successful": 0,
+        "successfulDurationMicros": 0
+      },
+      "twoPhaseCommit": {
+        "initiated": 1,
+        "successful": 0,
+        "successfulDurationMicros": 0
+      },
+      "recoverWithToken": {
+        "initiated": 0,
+        "successful": 0,
+        "successfulDurationMicros": 0
+      }
+    }
+  },
+  "tcmalloc": {
+    "generic": {
+      "current_allocated_bytes": 13519783
+    },
+    "tcmalloc": {
+      "pageheap_free_bytes": 5697536,
+      "pageheap_unmapped_bytes": 57344,
+      "central_cache_free_bytes": 736960,
+      "transfer_cache_free_bytes": 2926273,
+      "thread_cache_free_bytes": 1638104
+    }
+  }
+}

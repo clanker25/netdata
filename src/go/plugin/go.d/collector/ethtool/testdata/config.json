@@ -1,0 +1,6 @@
+{
+  "update_every": 123,
+  "autodetection_retry": 124,
+  "timeout": 123.123,
+  "optical_interfaces": "ok"
+}

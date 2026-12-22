@@ -1,0 +1,260 @@
+{
+  "jsonSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "MongoDB collector configuration.",
+    "type": "object",
+    "properties": {
+      "uri": {
+        "title": "URI",
+        "description": "MongoDB [connection string](https://www.mongodb.com/docs/manual/reference/connection-string/), with the credentials and TLS options the server requires.",
+        "type": "string",
+        "default": "mongodb://localhost:27017"
+      },
+      "timeout": {
+        "title": "Timeout",
+        "description": "Connection and query timeout, in seconds.",
+        "type": "number",
+        "minimum": 1.5,
+        "default": 1
+      },
+      "databases": {
+        "title": "Databases",
+        "description": "Databases to collect storage statistics for. Leave empty to collect none.",
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "includes": {
+            "title": "Include",
+            "description": "Databases that match any of these patterns are included. Leave empty to include every database that is not excluded.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "title": "Pattern",
+              "description": "A [matcher pattern](https://github.com/netdata/netdata/tree/master/src/go/pkg/matcher#supported-format) for database names.",
+              "type": "string"
+            },
+            "uniqueItems": true
+          },
+          "excludes": {
+            "title": "Exclude",
+            "description": "Databases that match any of these patterns are excluded, even when they also match an include pattern.",
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "title": "Pattern",
+              "description": "A [matcher pattern](https://github.com/netdata/netdata/tree/master/src/go/pkg/matcher#supported-format) for database names.",
+              "type": "string"
+            },
+            "uniqueItems": true
+          }
+        }
+      },
+      "functions": {
+        "title": "Functions",
+        "description": "Settings of the interactive Functions this job exposes in the UI.",
+        "type": "object",
+        "properties": {
+          "top_queries": {
+            "title": "Top Queries",
+            "description": "Settings of the Top Queries Function, which lists the slowest operations recorded by the MongoDB profiler.",
+            "type": "object",
+            "properties": {
+              "disabled": {
+                "title": "Disabled",
+                "description": "Disable the Top Queries Function.",
+                "type": "boolean",
+                "default": false
+              },
+              "timeout": {
+                "title": "Timeout",
+                "description": "Timeout of a Top Queries request, in seconds. Zero uses the job's `timeout`.",
+                "type": "number",
+                "minimum": 0,
+                "default": 20
+              },
+              "limit": {
+                "title": "Limit",
+                "description": "Maximum number of operations to return. Zero uses the default (500).",
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4000,
+                "default": 500
+              }
+            }
+          }
+        }
+      },
+      "update_every": {
+        "title": "Update every",
+        "description": "Data collection interval, in seconds.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 0
+      },
+      "autodetection_retry": {
+        "title": "Detection retry",
+        "description": "How often to retry the initial connection when the job fails to start, in seconds. Zero disables retries.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 0
+      },
+      "vnode": {
+        "title": "Virtual node",
+        "description": "Associates this job with a [Virtual Node](https://learn.netdata.cloud/docs/netdata-agent/configuration/organize-systems-metrics-and-alerts#virtual-nodes).",
+        "type": "string"
+      },
+      "ha": {
+        "title": "High availability",
+        "description": "Share this job with the other Netdata Agents of a high availability group: one Agent collects it at a time, and another takes over when that Agent stops. Experimental: it needs the high availability plugin (`ha.plugin`) on every Agent of the group.",
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "description": "Collect this job from one Agent of the group at a time. Every Agent of the group needs the same job.",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Unit name",
+            "description": "Optional. Jobs with the same unit name move between Agents together. Set the same name on every Agent. Leave empty to identify the job automatically.",
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z0-9._-]+$"
+          },
+          "group": {
+            "title": "Group",
+            "description": "Optional. The high availability group to use when this Agent runs more than one.",
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "type": "object"
+            },
+            "then": {
+              "required": [
+                "enabled"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "required": [
+      "uri"
+    ],
+    "allOf": [
+      {
+        "if": {
+          "properties": {
+            "vnode": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "vnode"
+          ]
+        },
+        "then": {
+          "properties": {
+            "ha": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "uiSchema": {
+    "uri": {
+      "ui:widget": "password",
+      "ui:help": "With authentication: `mongodb://netdata:${env+urienc:MONGODB_PASSWORD}@127.0.0.1:27017`.\n\nWith one host, the job finds the replica set of that host and collects from its primary. To monitor the host itself, add `directConnection=true`: `mongodb://127.0.0.1:27017/?directConnection=true`."
+    },
+    "timeout": {
+      "ui:help": "Accepts decimals, for example `1.5`. The timeout applies to every command separately."
+    },
+    "databases": {
+      "ui:help": "Each selected database adds seven charts and one `dbStats` command every time data is collected.\n\nTop Queries reads the profiler of the selected databases, or of every database when this is empty.",
+      "includes": {
+        "items": {
+          "ui:placeholder": "* app_*"
+        }
+      },
+      "excludes": {
+        "items": {
+          "ui:placeholder": "= test"
+        }
+      }
+    },
+    "functions": {
+      "top_queries": {
+        "ui:help": "Operations are recorded only in databases where the [profiler](https://www.mongodb.com/docs/manual/reference/method/db.setProfilingLevel/) is enabled. The query text can contain literal values, including personal data."
+      }
+    },
+    "vnode": {
+      "ui:placeholder": "mongodb-server",
+      "ui:help": "Charts of this job appear under the Virtual Node instead of this host. Define the Virtual Node in `vnodes.conf` first, then enter its name here."
+    },
+    "ha": {
+      "ui:help": "If the job's `vnode` option names a virtual node, the job is shared through that node: set high availability on the virtual node and leave this section empty. Otherwise set it here, also for a job that creates its own node. How this collector identifies a job is on its integration page.",
+      "ui:order": [
+        "enabled",
+        "name",
+        "group"
+      ],
+      "group": {
+        "ui:placeholder": "dc1"
+      }
+    },
+    "ui:flavour": "tabs",
+    "ui:options": {
+      "tabs": [
+        {
+          "title": "Target",
+          "fields": [
+            "uri",
+            "timeout"
+          ]
+        },
+        {
+          "title": "Databases",
+          "fields": [
+            "databases"
+          ]
+        },
+        {
+          "title": "Functions",
+          "fields": [
+            "functions"
+          ]
+        },
+        {
+          "title": "Collection",
+          "fields": [
+            "update_every",
+            "autodetection_retry"
+          ]
+        },
+        {
+          "title": "Virtual Node",
+          "fields": [
+            "vnode",
+            "ha"
+          ]
+        }
+      ]
+    }
+  }
+}

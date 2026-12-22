@@ -1,0 +1,51 @@
+{
+  "data": [
+    {
+      "attributes": {
+        "stats": {
+          "accepts": 1,
+          "avg_event_queue_length": 1,
+          "current_descriptors": 3,
+          "errors": 1,
+          "hangups": 0,
+          "listening": true,
+          "load": {
+            "last_hour": 0,
+            "last_minute": 0,
+            "last_second": 1
+          },
+          "max_event_queue_length": 1,
+          "max_exec_time": 1,
+          "max_queue_time": 0,
+          "memory": {
+            "query_classifier": 0,
+            "sessions": 0,
+            "total": 0,
+            "zombies": 0
+          },
+          "query_classifier_cache": {
+            "evictions": 0,
+            "hits": 0,
+            "inserts": 1,
+            "misses": 0,
+            "size": 0
+          },
+          "reads": 68358,
+          "sessions": 0,
+          "state": "Active",
+          "total_descriptors": 3,
+          "writes": 0,
+          "zombies": 1
+        }
+      },
+      "id": "0",
+      "links": {
+        "self": "http://localhost:8989/v1/threads/0/"
+      },
+      "type": "threads"
+    }
+  ],
+  "links": {
+    "self": "http://localhost:8989/v1/maxscale/threads/"
+  }
+}

@@ -1,0 +1,13 @@
+name: websphere_jmx
+display_name: IBM WebSphere JMX
+description: |
+  Collects JVM, thread pool, and middleware metrics from IBM WebSphere Application Server
+  via the embedded JMX bridge helper.
+link: https://www.ibm.com/products/websphere-application-server
+categories:
+  - data-collection.applications
+keywords:
+  - websphere
+  - jmx
+  - application-server
+ha_identity: "A job is identified by the host and port of the naming service URL that follows `/jndi/` in `jmx_url`, else by the host and port of the service URL itself. A URL that carries an encoded stub or IOR is identified by the job name."

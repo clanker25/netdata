@@ -1,0 +1,924 @@
+plugin_name: go.d.plugin
+modules:
+  - meta:
+      id: collector-go.d.plugin-clickhouse
+      plugin_name: go.d.plugin
+      module_name: clickhouse
+      monitored_instance:
+        name: ClickHouse
+        link: https://clickhouse.com/
+        icon_filename: clickhouse.svg
+        categories:
+          - data-collection.databases
+        description: 'Monitor ClickHouse connections, queries, resources, replication, I/O, and data operations through its HTTP interface and system tables.'
+      keywords:
+        - clickhouse
+        - clickhouse-server
+        - olap
+        - columnar database
+        - column-oriented database
+        - analytics database
+        - data warehouse
+      related_resources:
+        integrations:
+          list: []
+      info_provided_to_referring_integrations:
+        description: ""
+    overview:
+      data_collection:
+        metrics_description: |
+          Monitor ClickHouse: queries, inserts, merges, replication, resources, and the size of every table.
+
+          | Area | What you get |
+          |:---|:---|
+          | Queries | Running, started, and failed queries, the time they take, and the longest running query. |
+          | Inserts and reads | Rows and data that queries insert and select, and the inserts that ClickHouse delays or rejects. |
+          | Parts and merges | Data parts by state, the most parts in one partition, and background merges. |
+          | Replication | Replication delay, read-only tables, lost data, and fetched parts. |
+          | Distributed tables | Connections to other servers, and pending, delayed, and rejected inserts. |
+          | Resources | Connections, memory, disk space, file I/O, caches, and uptime. |
+          | Tables | Size, rows, and parts of every table. |
+        method_description: |
+          Netdata sends `SELECT` queries to the [HTTP interface](https://clickhouse.com/docs/en/interfaces/http) of ClickHouse. It reads only system tables, never the data of your tables, and changes nothing. Every data collection runs one query for each of these tables:
+
+          | System table | Used for |
+          |:---|:---|
+          | `system.events` | Queries, inserts, reads, merges, I/O, and other work |
+          | `system.metrics` | Connections, running queries, memory, and parts by state |
+          | `system.asynchronous_metrics` | Uptime, replication delay, and the most parts in one partition |
+          | `system.parts` | Size, rows, and parts of every table |
+          | `system.disks` | Disk space |
+          | `system.processes` | The longest running query |
+
+          When you open [Top Queries](#top-queries), Netdata also reads `system.columns` and `system.query_log`.
+      supported_platforms:
+        include: []
+        exclude: []
+      multi_instance: true
+      additional_permissions:
+        description: |
+          The user of the job needs these ClickHouse permissions. [Create a monitoring user](#create-a-monitoring-user) has the commands.
+
+          | Permission | Needed for |
+          |:---|:---|
+          | `SELECT` on `system.events`, `system.metrics`, `system.asynchronous_metrics`, `system.parts`, `system.disks`, and `system.processes` | Collecting metrics. The job fails if one of them is missing. |
+          | `SHOW TABLES` on the tables to monitor | Charts of these tables. ClickHouse hides the other tables from the user. |
+          | `SELECT` on `system.query_log` | Top Queries. |
+      default_behavior:
+        auto_detection:
+          description: |
+            The Netdata Agent [service discovery](/src/collectors/SERVICE-DISCOVERY.md) detects ClickHouse on the same host. Its `net_listeners` discoverer matches the `clickhouse-server` process listening on TCP port 8123, and creates a job named `local` with the discovered address. The rule lives in `go.d/sd/net_listeners.conf`.
+
+            This job connects as the user `default` without a password. If ClickHouse does not accept that, the job fails, and you need to add a job with your own credentials. A server that uses another port or runs on another host also needs its own job.
+        limits:
+          description: |
+            - A job monitors one server. System tables describe only the server that answers, so a cluster needs one job for each server.
+            - Only tables that store their data in parts (the MergeTree family) have charts, and only while they have data.
+            - Every table gets three charts, and no option selects tables. To monitor only some of them, grant `SHOW TABLES` only on their databases.
+            - Tables or disks share their charts when their names are the same after Netdata replaces dots, spaces, and backslashes with underscores and removes apostrophes. Their values are added together, and the charts show the labels of only one of them. For example, if the tables `a.b` and `a_b` of one database have 2 and 3 rows, their chart shows 5 rows.
+        performance_impact:
+          description: |
+            The queries are short, but ClickHouse writes two rows to its query log for each of them. With the default interval of one second, that is about one million rows a day. To avoid it, turn off `log_queries` for the monitoring user, as in [Create a monitoring user](#create-a-monitoring-user), or raise `update_every`.
+    setup:
+      prerequisites:
+        list:
+          - title: Create a monitoring user
+            description: |
+              Netdata needs a ClickHouse user that can read system tables. In a cluster, create it on every server.
+
+              1. Create the user, for example in `clickhouse-client`. Replace `my-password` with a strong password. `log_queries = 0` keeps the queries of Netdata out of the query log:
+
+                 ```sql
+                 CREATE USER netdata IDENTIFIED WITH sha256_password BY 'my-password' SETTINGS log_queries = 0;
+                 ```
+
+                 If ClickHouse answers `Not enough privileges`, first [enable access management](https://clickhouse.com/docs/en/operations/access-rights#enabling-access-control) for your own user.
+
+              2. Let it read the system tables with the metrics:
+
+                 ```sql
+                 GRANT SELECT ON system.events TO netdata;
+                 GRANT SELECT ON system.metrics TO netdata;
+                 GRANT SELECT ON system.asynchronous_metrics TO netdata;
+                 GRANT SELECT ON system.parts TO netdata;
+                 GRANT SELECT ON system.disks TO netdata;
+                 GRANT SELECT ON system.processes TO netdata;
+                 ```
+
+              3. Let it see your tables. This does not give access to their data. To monitor only one database, use its name, for example `my_database.*`:
+
+                 ```sql
+                 GRANT SHOW TABLES ON *.* TO netdata;
+                 ```
+
+              4. For [Top Queries](#top-queries), let it read the query log. The log has the text of everyone's queries, so skip this step if Netdata users must not see them:
+
+                 ```sql
+                 GRANT SELECT ON system.query_log TO netdata;
+                 ```
+
+              5. Check the user from the Netdata host. Replace `127.0.0.1` if ClickHouse is on another host. The command asks for the password and prints a number:
+
+                 ```bash
+                 curl -u netdata 'http://127.0.0.1:8123/?query=SELECT+count()+FROM+system.events'
+                 ```
+      configuration:
+        file:
+          name: go.d/clickhouse.conf
+        options:
+          description: |
+            The following options can be defined globally: update_every, autodetection_retry.
+          folding:
+            title: Config options
+            enabled: true
+          list:
+            - name: url
+              description: URL of the ClickHouse HTTP interface.
+              default_value: http://127.0.0.1:8123
+              required: true
+              group: Target
+              detailed_description: |
+                ClickHouse uses port 8123 for HTTP and, when HTTPS is enabled, port 8443 for HTTPS. Port 9000 is for `clickhouse-client` and does not work here.
+            - name: timeout
+              description: HTTP request timeout, in seconds.
+              default_value: 1
+              required: true
+              group: Target
+
+            - name: username
+              description: Username for HTTP basic authentication.
+              default_value: ""
+              required: false
+              group: Auth
+              detailed_description: |
+                Without a username, ClickHouse uses its `default` user.
+            - name: password
+              description: Password for HTTP basic authentication.
+              default_value: ""
+              required: true
+              group: Auth
+              detailed_description: |
+                To keep the password out of the configuration file, use a [secret reference](/src/collectors/SECRETS.md), for example `${env:CLICKHOUSE_PASSWORD}` or `${file:/run/secrets/clickhouse_password}`.
+
+            - name: tls_skip_verify
+              description: Skip verification of the server certificate chain and hostname.
+              default_value: no
+              required: false
+              group: TLS
+            - name: tls_ca
+              description: Path to a CA bundle used to verify the server certificate. Leave empty to use the system trust store.
+              default_value: ""
+              required: true
+              group: TLS
+            - name: tls_cert
+              description: Path to a client certificate file for mutual TLS. Requires a client key.
+              default_value: ""
+              required: false
+              group: TLS
+            - name: tls_key
+              description: Path to the client key file for mutual TLS. Requires a client certificate.
+              default_value: ""
+              required: false
+              group: TLS
+
+            - name: proxy_url
+              description: HTTP proxy URL. Leave empty to use the proxy environment variables.
+              default_value: ""
+              required: true
+              group: Proxy
+            - name: proxy_username
+              description: Username for proxy authentication.
+              default_value: ""
+              required: false
+              group: Proxy
+            - name: proxy_password
+              description: Password for proxy authentication.
+              default_value: ""
+              required: false
+              group: Proxy
+
+            - name: headers
+              description: "HTTP headers to add to the request. Refer to a secret as `${env:VARIABLE}` instead of entering its value."
+              default_value: ""
+              required: false
+              group: Request
+            - name: not_follow_redirects
+              description: Fail when the server answers with a redirect, instead of following it.
+              default_value: no
+              required: true
+              group: Request
+
+            - name: update_every
+              description: Data collection interval, in seconds.
+              default_value: 1
+              required: false
+              group: Collection
+            - name: autodetection_retry
+              description: How often to retry the initial connection when the job fails to start, in seconds. Zero disables retries.
+              default_value: 0
+              required: false
+              group: Collection
+
+            - name: functions.top_queries.disabled
+              description: Disable the Top Queries Function.
+              default_value: no
+              required: false
+              group: Functions
+            - name: functions.top_queries.timeout
+              description: Timeout of a Top Queries request, in seconds. Zero uses the job's `timeout`, and a value above it has no effect.
+              default_value: ""
+              required: false
+              group: Functions
+            - name: functions.top_queries.limit
+              description: Maximum number of queries to return. Zero uses the default (500).
+              default_value: 500
+              required: false
+              group: Functions
+
+            - name: vnode
+              description: Associates this job with a [Virtual Node](https://learn.netdata.cloud/docs/netdata-agent/configuration/organize-systems-metrics-and-alerts#virtual-nodes).
+              default_value: ""
+              required: false
+              group: Virtual Node
+            - name: ha
+              description: "Share this job with the other Netdata Agents of a high availability group: one Agent collects it at a time, and another takes over when that Agent stops. Experimental: it needs the high availability plugin (`ha.plugin`) on every Agent of the group."
+              default_value: ""
+              required: true
+              group: Virtual Node
+              detailed_description: |
+                A job is identified by the host and port of `url`.
+        examples:
+          folding:
+            title: Config
+            enabled: true
+          list:
+            - name: Basic
+              description: A local server whose `default` user has no password.
+              config: |
+                jobs:
+                  - name: local
+                    url: http://127.0.0.1:8123
+            - name: User and password
+              description: A local server, with the user from [Create a monitoring user](#create-a-monitoring-user). The password comes from the `CLICKHOUSE_PASSWORD` environment variable of the Netdata service.
+              config: |
+                jobs:
+                  - name: local
+                    url: http://127.0.0.1:8123
+                    username: netdata
+                    password: "${env:CLICKHOUSE_PASSWORD}"
+            - name: HTTPS with a private CA
+              description: The certificate of the server is signed by your own certificate authority.
+              config: |
+                jobs:
+                  - name: clickhouse1
+                    url: https://clickhouse1.example.com:8443
+                    username: netdata
+                    password: "${env:CLICKHOUSE_PASSWORD}"
+                    tls_ca: /etc/ssl/clickhouse-ca.pem
+            - name: HTTPS with self-signed certificate
+              description: A local server with a self-signed certificate. Netdata does not check the certificate, so use this only for connections that you trust.
+              config: |
+                jobs:
+                  - name: local
+                    url: https://127.0.0.1:8443
+                    username: netdata
+                    password: "${env:CLICKHOUSE_PASSWORD}"
+                    tls_skip_verify: yes
+            - name: Multi-instance
+              description: A local and a remote server. Job names must be unique.
+              config: |
+                jobs:
+                  - name: local
+                    url: http://127.0.0.1:8123
+                    username: netdata
+                    password: "${env:CLICKHOUSE_PASSWORD}"
+
+                  - name: remote
+                    url: http://203.0.113.10:8123
+                    username: netdata
+                    password: "${env:CLICKHOUSE_REMOTE_PASSWORD}"
+    troubleshooting:
+      errors:
+        list:
+          - error: "system.events: GET '`url`' returned HTTP status code: 403"
+            when: Often the first message for an automatically detected server, because detected jobs have no credentials. The message starts with the name of the system table that Netdata was reading.
+            cause: ClickHouse refused the login. The username or password is wrong, or this user is not allowed to connect from the Netdata host. With ClickHouse 26.8 or later, it can also mean that the user has no `SELECT` permission on this table.
+            fix: |
+              Run the query yourself to see the reason. Replace `netdata` with the user of the job, and `system.events` with the table from the message:
+
+              ```bash
+              curl -u netdata 'http://127.0.0.1:8123/?query=SELECT+count()+FROM+system.events'
+              ```
+
+              Then correct `username` and `password`, or give the user the permissions from [Create a monitoring user](#create-a-monitoring-user). To replace the detected job, give yours the same name, `local`.
+          - error: "system.events: GET '`url`' returned HTTP status code: 400"
+            when: The message starts with the name of the system table that Netdata was reading.
+            cause: ClickHouse could not run the query. Before ClickHouse 26.8, this usually means that the user of the job has no `SELECT` permission on this table.
+            fix: |
+              Give the user the permissions from [Create a monitoring user](#create-a-monitoring-user). If it has them, run the query yourself to see the reason. Replace `system.events` with the table from the message:
+
+              ```bash
+              curl -u netdata 'http://127.0.0.1:8123/?query=SELECT+count()+FROM+system.events'
+              ```
+          - error: "system.events: GET '`url`' returned HTTP status code: 400"
+            cause: "`url` has the port for `clickhouse-client`, 9000 by default."
+            fix: Set the port of the HTTP interface in `url`, 8123 by default.
+          - error: "dial tcp `address`: connect: connection refused"
+            cause: Nothing accepts connections at the address in `url`. ClickHouse is stopped, or listens on another address or port.
+            fix: Check that ClickHouse is running and that `url` has its address. By default, ClickHouse accepts only connections from its own host. To reach it from another one, set `listen_host` in its configuration.
+          - error: "context deadline exceeded (Client.Timeout exceeded while awaiting headers)"
+            when: "The error can also be only `context deadline exceeded`, or start with `net/http: request canceled while waiting for connection`."
+            cause: ClickHouse did not answer within `timeout`, which is 1 second by default. A firewall drops the connection, or the server is slow.
+            fix: Check that the Netdata host can reach the port. If it can, raise `timeout`, for example to 5 seconds. On a server with very many parts, the query of `system.parts` can also need a higher `update_every`.
+          - error: "http: server gave HTTP response to HTTPS client"
+            cause: "`url` starts with `https://`, but the port uses HTTP."
+            fix: Use `http://`, or set the HTTPS port of ClickHouse, 8443 by default.
+          - error: "Get \"`url`\": EOF"
+            when: "The error can also end with `connection reset by peer`."
+            cause: "The server closed the connection without an answer. Most often, `url` starts with `http://`, but the port uses HTTPS."
+            fix: Use `https://`, or set the HTTP port of ClickHouse, 8123 by default.
+          - error: "tls: failed to verify certificate: x509: certificate signed by unknown authority"
+            cause: The Netdata host does not trust the certificate authority that signed the certificate of ClickHouse.
+            fix: |
+              Set `tls_ca` to the CA certificate. The `netdata` user must be able to read the file.
+
+              :::caution
+
+              `tls_skip_verify` also removes the error, but then any server can pose as yours and receive the credentials.
+
+              :::
+          - error: "system.events: error on parsing response from '`url`': unexpected CSV columns"
+            cause: Another web service answers at `url`, not ClickHouse.
+            fix: Set `url` to the address and port of the ClickHouse HTTP interface.
+          - error: "check failed: job output: collector lifecycle failed; resolved configuration details redacted"
+            when: "The job has a secret reference, such as `${env:CLICKHOUSE_PASSWORD}`."
+            cause: The job cannot start for another reason on this list. Netdata hides the reason, because the error text can contain the secret.
+            fix: Connect from the Netdata host with the last step of [Create a monitoring user](#create-a-monitoring-user), using the address and user of the job. If Netdata cannot read the secret itself, see [secrets management](/src/collectors/SECRETS.md#troubleshooting).
+          - error: Charts of tables are missing
+            when: All other charts work.
+            cause: The user of the job cannot see the tables, or the tables are empty or do not belong to the MergeTree family.
+            fix: |
+              Let the user see the tables:
+
+              ```sql
+              GRANT SHOW TABLES ON *.* TO netdata;
+              ```
+          - error: "system.query_log not available: the table does not exist or the user has no SELECT privilege on it"
+            when: You open Top Queries.
+            cause: The user of the job is not allowed to read the query log, or the server does not keep one.
+            fix: "[Grant access to the query log](#grant-access-to-the-query-log)."
+          - error: query timed out
+            when: "You open Top Queries. The error can also start with `query failed` and end with `Client.Timeout exceeded while awaiting headers`."
+            cause: The query log is too long to sum up within the timeout, which is 1 second by default.
+            fix: Raise `timeout`, for example to 5 seconds. If the job sets `functions.top_queries.timeout`, raise it too. You can also make ClickHouse keep a shorter query log, with the [`ttl` setting](https://clickhouse.com/docs/en/operations/system-tables) of the log.
+    functions:
+      description: |
+        Find the queries that use the most time and data without leaving Netdata.
+      list:
+        - id: top-queries
+          name: Top Queries
+          description: |
+            Ranks finished queries from the [query log](https://clickhouse.com/docs/en/operations/system-tables/query_log) of the server. Queries that differ only in their literal values count as one, and each row sums up all their runs. Use it to find the queries that take the most time, run most often, or read the most rows.
+
+            The numbers cover everything in the query log, not only a recent period. Failed queries are left out. A new query appears after ClickHouse writes it to the log, 7.5 seconds later by default. Query text is cut at 4096 characters.
+          parameters:
+            - id: __job
+              name: Instance
+              type: select
+              description: Select the ClickHouse collection job.
+              required: false
+              default: First available job
+              options: []
+            - id: __sort
+              name: Filter By
+              description: The column that ranks the queries. Up to `functions.top_queries.limit` queries are returned.
+              type: select
+              required: true
+              default: totalTime
+              options:
+                - {id: calls, name: Top queries by Number of Calls}
+                - {id: totalTime, name: Top queries by Total Execution Time, default: false}
+                - {id: avgTime, name: Top queries by Average Execution Time}
+                - {id: readRows, name: Top queries by Rows Read}
+          returns:
+            description: One row per query, with the totals of all its runs. Servers that do not log one of these values leave out its column.
+            columns:
+              - name: Query ID
+                type: string
+                unit: ""
+                visibility: hidden
+                description: Hash of the query without its literal values.
+              - name: Query
+                type: string
+                unit: ""
+                description: Text of one of the runs, with its literal values.
+              - name: Database
+                type: string
+                unit: ""
+                description: Current database of one of the runs.
+              - name: User
+                type: string
+                unit: ""
+                description: User of one of the runs. Other users can have run the same query.
+              - name: Calls
+                type: integer
+                unit: ""
+                description: How many times the query finished.
+              - name: Total Time
+                type: duration
+                unit: "milliseconds"
+                description: Execution time of all runs.
+              - name: Avg Time
+                type: duration
+                unit: "milliseconds"
+                description: Average execution time of a run.
+              - name: Min Time
+                type: duration
+                unit: "milliseconds"
+                visibility: hidden
+                description: Execution time of the fastest run.
+              - name: Max Time
+                type: duration
+                unit: "milliseconds"
+                visibility: hidden
+                description: Execution time of the slowest run.
+              - name: Read Rows
+                type: integer
+                unit: ""
+                description: Rows that all runs read. Many more than the result rows can mean that the query scans more data than it needs.
+              - name: Read Bytes
+                type: integer
+                unit: ""
+                description: Data that all runs read, in bytes.
+              - name: Written Rows
+                type: integer
+                unit: ""
+                visibility: hidden
+                description: Rows that all runs wrote.
+              - name: Written Bytes
+                type: integer
+                unit: ""
+                visibility: hidden
+                description: Data that all runs wrote, in bytes.
+              - name: Result Rows
+                type: integer
+                unit: ""
+                description: Rows in the results of all runs. For an `INSERT`, the rows that it wrote.
+              - name: Result Bytes
+                type: integer
+                unit: ""
+                visibility: hidden
+                description: Size of the results of all runs, in bytes.
+              - name: Max Memory
+                type: float
+                unit: ""
+                visibility: hidden
+                description: The most memory that one run used, in bytes.
+          performance: |
+            Every request reads and groups the whole query log. This can take seconds on a busy server that keeps a long log.
+          security: |
+            Query text can contain literal values, including personal data. Restrict access to authorized people, or turn the Function off with `functions.top_queries.disabled`.
+          prerequisites:
+            list:
+              - title: Grant access to the query log
+                description: |
+                  The user of the job must be able to read `system.query_log`. If you did every step of [Create a monitoring user](#create-a-monitoring-user), it already can:
+
+                  ```sql
+                  GRANT SELECT ON system.query_log TO netdata;
+                  ```
+
+                  ClickHouse keeps the query log by default, and creates the table after the first query. To check it, run this query as a user that can read all system tables:
+
+                  ```sql
+                  SELECT count() FROM system.query_log;
+                  ```
+          availability: |
+            Needs a job that is connected to the server. The request returns HTTP 503 when the user cannot read `system.query_log` or the server has no such table, HTTP 500 when the query fails, and HTTP 504 when it takes longer than the timeout.
+          require_cloud: false
+    metrics:
+      folding:
+        title: Metrics
+        enabled: false
+      description: |
+        - Queries latency charts add the whole run time of a query when it ends, so one long query shows as a spike. They do not show how long one query takes. To see a query that is still running, use the longest running query time chart.
+        - Since ClickHouse 24.8, the time spent for background merges is added when a stage of a merge ends, and no longer includes mutations.
+        - Most failed queries count as started and as failed, also when the table does not exist. A query with a syntax error, or one over the limit of running queries, counts only as failed. ClickHouse does not count successful queries, and started minus failed does not give that number.
+        - Asynchronous inserts that have their data in the request do not count as started queries. They count as started inserts only since ClickHouse 26.3. Most inserts over HTTP are like this since ClickHouse 26.2, where asynchronous inserts are on by default.
+        - The parts chart counts every part twice: by its state, such as active or outdated, and by its format, wide or compact.
+        - The used space of a disk covers everything on its file system, not only the data of ClickHouse.
+      availability: []
+      scopes:
+        - name: global
+          description: These metrics refer to the ClickHouse server that the job connects to.
+          labels: []
+          metrics:
+            - name: clickhouse.connections
+              description: Connections
+              unit: connections
+              chart_type: line
+              dimensions:
+                - name: tcp
+                - name: http
+                - name: mysql
+                - name: postgresql
+                - name: interserver
+            - name: clickhouse.slow_reads
+              description: Slow reads from a file
+              unit: reads/s
+              chart_type: line
+              dimensions:
+                - name: slow
+            - name: clickhouse.read_backoff
+              description: Read backoff events
+              unit: events/s
+              chart_type: line
+              dimensions:
+                - name: read_backoff
+            - name: clickhouse.memory_usage
+              description: Memory usage
+              unit: bytes
+              chart_type: area
+              dimensions:
+                - name: used
+            - name: clickhouse.running_queries
+              description: Running queries
+              unit: queries
+              chart_type: line
+              dimensions:
+                - name: running
+            - name: clickhouse.queries_preempted
+              description: Queries waiting due to priority
+              unit: queries
+              chart_type: line
+              dimensions:
+                - name: preempted
+            - name: clickhouse.queries
+              description: Queries
+              unit: queries/s
+              chart_type: line
+              dimensions:
+                - name: started
+                - name: failed
+            - name: clickhouse.select_queries
+              description: Select queries
+              unit: selects/s
+              chart_type: line
+              dimensions:
+                - name: started
+                - name: failed
+            - name: clickhouse.insert_queries
+              description: Insert queries
+              unit: inserts/s
+              chart_type: line
+              dimensions:
+                - name: started
+                - name: failed
+            - name: clickhouse.queries_memory_limit_exceeded
+              description: Memory limit exceeded for query
+              unit: queries/s
+              chart_type: line
+              dimensions:
+                - name: mem_limit_exceeded
+            - name: clickhouse.longest_running_query_time
+              description: Longest running query time
+              unit: seconds
+              chart_type: line
+              dimensions:
+                - name: longest_query_time
+            - name: clickhouse.queries_latency
+              description: Queries latency
+              unit: microseconds
+              chart_type: line
+              dimensions:
+                - name: queries_time
+            - name: clickhouse.select_queries_latency
+              description: Select queries latency
+              unit: microseconds
+              chart_type: line
+              dimensions:
+                - name: selects_time
+            - name: clickhouse.insert_queries_latency
+              description: Insert queries latency
+              unit: microseconds
+              chart_type: line
+              dimensions:
+                - name: inserts_time
+            - name: clickhouse.io
+              description: Read and written data
+              unit: bytes/s
+              chart_type: area
+              dimensions:
+                - name: reads
+                - name: writes
+            - name: clickhouse.iops
+              description: Read and write operations
+              unit: ops/s
+              chart_type: line
+              dimensions:
+                - name: reads
+                - name: writes
+            - name: clickhouse.io_errors
+              description: Read and write errors
+              unit: errors/s
+              chart_type: line
+              dimensions:
+                - name: read
+                - name: write
+            - name: clickhouse.io_seeks
+              description: lseek function calls
+              unit: ops/s
+              chart_type: line
+              dimensions:
+                - name: lseek
+            - name: clickhouse.io_file_opens
+              description: File opens
+              unit: ops/s
+              chart_type: line
+              dimensions:
+                - name: file_open
+            - name: clickhouse.replicated_parts_current_activity
+              description: Replicated parts current activity
+              unit: parts
+              chart_type: line
+              dimensions:
+                - name: fetch
+                - name: send
+                - name: check
+            - name: clickhouse.replicas_max_absolute_delay
+              description: Replicas max absolute delay
+              unit: seconds
+              chart_type: line
+              dimensions:
+                - name: replication_delay
+            - name: clickhouse.replicated_readonly_tables
+              description: Replicated tables in readonly state
+              unit: tables
+              chart_type: line
+              dimensions:
+                - name: read_only
+            - name: clickhouse.replicated_data_loss
+              description: Replicated data loss
+              unit: events/s
+              chart_type: line
+              dimensions:
+                - name: data_loss
+            - name: clickhouse.replicated_part_fetches
+              description: Replicated part fetches
+              unit: fetches/s
+              chart_type: line
+              dimensions:
+                - name: successful
+                - name: failed
+            - name: clickhouse.replicated_part_fetches_of_merged
+              description: Replicated part fetches of merged
+              unit: fetches/s
+              chart_type: line
+              dimensions:
+                - name: merged
+            - name: clickhouse.replicated_part_merges
+              description: Replicated part merges
+              unit: merges/s
+              chart_type: line
+              dimensions:
+                - name: merges
+            - name: clickhouse.inserted_rows
+              description: Inserted rows
+              unit: rows/s
+              chart_type: line
+              dimensions:
+                - name: inserted
+            - name: clickhouse.inserted_bytes
+              description: Inserted data
+              unit: bytes/s
+              chart_type: area
+              dimensions:
+                - name: inserted
+            - name: clickhouse.rejected_inserts
+              description: Rejected inserts
+              unit: inserts/s
+              chart_type: line
+              dimensions:
+                - name: rejected
+            - name: clickhouse.delayed_inserts
+              description: Delayed inserts
+              unit: inserts/s
+              chart_type: line
+              dimensions:
+                - name: delayed
+            - name: clickhouse.delayed_inserts_throttle_time
+              description: Delayed inserts throttle time
+              unit: milliseconds
+              chart_type: line
+              dimensions:
+                - name: delayed_inserts_throttle_time
+            - name: clickhouse.selected_bytes
+              description: Selected data
+              unit: bytes/s
+              chart_type: area
+              dimensions:
+                - name: selected
+            - name: clickhouse.selected_rows
+              description: Selected rows
+              unit: rows/s
+              chart_type: line
+              dimensions:
+                - name: selected
+            - name: clickhouse.selected_parts
+              description: Selected parts
+              unit: parts/s
+              chart_type: line
+              dimensions:
+                - name: selected
+            - name: clickhouse.selected_ranges
+              description: Selected ranges
+              unit: ranges/s
+              chart_type: line
+              dimensions:
+                - name: selected
+            - name: clickhouse.selected_marks
+              description: Selected marks
+              unit: marks/s
+              chart_type: line
+              dimensions:
+                - name: selected
+            - name: clickhouse.merges
+              description: Merge operations
+              unit: ops/s
+              chart_type: line
+              dimensions:
+                - name: merge
+            - name: clickhouse.merges_latency
+              description: Time spent for background merges
+              unit: milliseconds
+              chart_type: line
+              dimensions:
+                - name: merges_time
+            - name: clickhouse.merged_uncompressed_bytes
+              description: Uncompressed data read for background merges
+              unit: bytes/s
+              chart_type: area
+              dimensions:
+                - name: merged_uncompressed
+            - name: clickhouse.merged_rows
+              description: Merged rows
+              unit: rows/s
+              chart_type: line
+              dimensions:
+                - name: merged
+            - name: clickhouse.merge_tree_data_writer_inserted_rows
+              description: Rows INSERTed to MergeTree tables
+              unit: rows/s
+              chart_type: line
+              dimensions:
+                - name: inserted
+            - name: clickhouse.merge_tree_data_writer_uncompressed_bytes
+              description: Data INSERTed to MergeTree tables
+              unit: bytes/s
+              chart_type: area
+              dimensions:
+                - name: inserted
+            - name: clickhouse.merge_tree_data_writer_compressed_bytes
+              description: Data written to disk for data INSERTed to MergeTree tables
+              unit: bytes/s
+              chart_type: area
+              dimensions:
+                - name: written
+            - name: clickhouse.uncompressed_cache_requests
+              description: Uncompressed cache requests
+              unit: requests/s
+              chart_type: line
+              dimensions:
+                - name: hits
+                - name: misses
+            - name: clickhouse.mark_cache_requests
+              description: Mark cache requests
+              unit: requests/s
+              chart_type: line
+              dimensions:
+                - name: hits
+                - name: misses
+            - name: clickhouse.max_part_count_for_partition
+              description: Max part count for partition
+              unit: parts
+              chart_type: line
+              dimensions:
+                - name: max_parts_partition
+            - name: clickhouse.parts_count
+              description: Parts
+              unit: parts
+              chart_type: line
+              dimensions:
+                - name: temporary
+                - name: pre_active
+                - name: active
+                - name: deleting
+                - name: delete_on_destroy
+                - name: outdated
+                - name: wide
+                - name: compact
+            - name: clickhouse.distributed_connections
+              description: Active distributed connection
+              unit: connections
+              chart_type: line
+              dimensions:
+                - name: active
+            - name: clickhouse.distributed_connections_attempts
+              description: Distributed connection attempts
+              unit: attempts/s
+              chart_type: line
+              dimensions:
+                - name: connection
+            - name: clickhouse.distributed_connections_fail_retries
+              description: Distributed connection fails with retry
+              unit: fails/s
+              chart_type: line
+              dimensions:
+                - name: connection_retry
+            - name: clickhouse.distributed_connections_fail_exhausted_retries
+              description: Distributed connection fails after all retries finished
+              unit: fails/s
+              chart_type: line
+              dimensions:
+                - name: connection_retry_exhausted
+            - name: clickhouse.distributed_files_to_insert
+              description: Pending files to process for asynchronous insertion into Distributed tables
+              unit: files
+              chart_type: line
+              dimensions:
+                - name: pending_insertions
+            - name: clickhouse.distributed_rejected_inserts
+              description: Rejected INSERTs to a Distributed table
+              unit: inserts/s
+              chart_type: line
+              dimensions:
+                - name: rejected
+            - name: clickhouse.distributed_delayed_inserts
+              description: Delayed INSERTs to a Distributed table
+              unit: inserts/s
+              chart_type: line
+              dimensions:
+                - name: delayed
+            - name: clickhouse.distributed_delayed_inserts_latency
+              description: Time spent while the INSERT of a block to a Distributed table was throttled
+              unit: milliseconds
+              chart_type: line
+              dimensions:
+                - name: delayed_time
+            - name: clickhouse.distributed_sync_insertion_timeout_exceeded
+              description: Distributed table sync insertions timeouts
+              unit: timeouts/s
+              chart_type: line
+              dimensions:
+                - name: sync_insertion
+            - name: clickhouse.distributed_async_insertions_failures
+              description: Distributed table async insertion failures
+              unit: failures/s
+              chart_type: line
+              dimensions:
+                - name: async_insertions
+            - name: clickhouse.uptime
+              description: Uptime
+              unit: seconds
+              chart_type: line
+              dimensions:
+                - name: uptime
+        - name: disk
+          description: These metrics refer to a disk that ClickHouse stores data on.
+          labels:
+            - name: disk_name
+              description: Name of the disk as defined in the [server configuration](https://clickhouse.com/docs/en/engines/table-engines/mergetree-family/mergetree#table_engine-mergetree-multiple-volumes_configure).
+          metrics:
+            - name: clickhouse.disk_space_usage
+              description: Disk space usage
+              unit: bytes
+              chart_type: stacked
+              dimensions:
+                - name: free
+                - name: used
+        - name: table
+          description: These metrics refer to a table of the MergeTree family that has data.
+          labels:
+            - name: database
+              description: Name of the database.
+            - name: table
+              description: Name of the table.
+          metrics:
+            - name: clickhouse.database_table_size
+              description: Table size
+              unit: bytes
+              chart_type: area
+              dimensions:
+                - name: size
+            - name: clickhouse.database_table_parts
+              description: Table parts
+              unit: parts
+              chart_type: line
+              dimensions:
+                - name: parts
+            - name: clickhouse.database_table_rows
+              description: Table rows
+              unit: rows
+              chart_type: line
+              dimensions:
+                - name: rows

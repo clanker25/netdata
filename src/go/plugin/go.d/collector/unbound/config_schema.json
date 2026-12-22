@@ -1,0 +1,216 @@
+{
+  "jsonSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Unbound collector configuration.",
+    "type": "object",
+    "properties": {
+      "update_every": {
+        "title": "Update every",
+        "description": "Data collection interval, in seconds.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 1
+      },
+      "autodetection_retry": {
+        "title": "Detection retry",
+        "description": "Recheck interval in seconds. Zero means no recheck will be scheduled.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 60
+      },
+      "address": {
+        "title": "Address",
+        "description": "Address of the Unbound remote control interface, as `IP:PORT`, `HOST:PORT` or the path of a Unix socket.",
+        "type": "string",
+        "default": "127.0.0.1:8953"
+      },
+      "timeout": {
+        "title": "Timeout",
+        "description": "Connection, read/write and TLS handshake timeout, in seconds.",
+        "type": "number",
+        "minimum": 0.5,
+        "default": 1
+      },
+      "conf_path": {
+        "title": "Path to unbound.conf",
+        "description": "Path to the Unbound configuration file on this host. When `address` is local (a Unix socket, `localhost`, a `:PORT` address with no host, a loopback or unspecified IP, or an IP of one of this host's network interfaces), the values the file sets for `address`, `use_tls`, `tls_cert`, `tls_key` and `cumulative_stats` replace the job's and a `control-enable` value of `no` stops the job; for any other address, including a hostname, the file is ignored.",
+        "type": "string",
+        "default": "/etc/unbound/unbound.conf"
+      },
+      "cumulative_stats": {
+        "title": "Cumulative stats",
+        "description": "Whether Unbound statistics are cumulative, read without resetting them. Should match `statistics-cumulative` in the Unbound configuration file.",
+        "type": "boolean",
+        "default": false
+      },
+      "vnode": {
+        "title": "Vnode",
+        "description": "Associates this job with a [Virtual Node](https://learn.netdata.cloud/docs/netdata-agent/configuration/organize-systems-metrics-and-alerts#virtual-nodes).",
+        "type": "string"
+      },
+      "ha": {
+        "title": "High availability",
+        "description": "Share this job with the other Netdata Agents of a high availability group: one Agent collects it at a time, and another takes over when that Agent stops. Experimental: it needs the high availability plugin (`ha.plugin`) on every Agent of the group.",
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "description": "Collect this job from one Agent of the group at a time. Every Agent of the group needs the same job.",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Unit name",
+            "description": "Optional. Jobs with the same unit name move between Agents together. Set the same name on every Agent. Leave empty to identify the job automatically.",
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z0-9._-]+$"
+          },
+          "group": {
+            "title": "Group",
+            "description": "Optional. The high availability group to use when this Agent runs more than one.",
+            "type": "string",
+            "maxLength": 64,
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "type": "object"
+            },
+            "then": {
+              "required": [
+                "enabled"
+              ]
+            }
+          }
+        ]
+      },
+      "use_tls": {
+        "title": "Use TLS",
+        "description": "Whether to use TLS for the remote control connection. Ignored for a Unix socket.",
+        "type": "boolean",
+        "default": false
+      },
+      "tls_skip_verify": {
+        "title": "Skip TLS verification",
+        "description": "Skip verification of the server certificate chain and hostname.",
+        "type": "boolean",
+        "default": true
+      },
+      "tls_ca": {
+        "title": "TLS CA",
+        "description": "Path to the certificate authority file used to verify the server certificate.",
+        "type": "string",
+        "pattern": "^$|^/"
+      },
+      "tls_cert": {
+        "title": "TLS certificate",
+        "description": "Path to the client TLS certificate, the `control-cert-file` of the Unbound configuration.",
+        "type": "string",
+        "default": "/etc/unbound/unbound_control.pem",
+        "pattern": "^$|^/"
+      },
+      "tls_key": {
+        "title": "TLS key",
+        "description": "Path to the client TLS key, the `control-key-file` of the Unbound configuration.",
+        "type": "string",
+        "default": "/etc/unbound/unbound_control.key",
+        "pattern": "^$|^/"
+      }
+    },
+    "required": [
+      "address"
+    ],
+    "allOf": [
+      {
+        "if": {
+          "properties": {
+            "vnode": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "vnode"
+          ]
+        },
+        "then": {
+          "properties": {
+            "ha": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "uiSchema": {
+    "vnode": {
+      "ui:placeholder": "To use this option, first create a Virtual Node and then reference its name here."
+    },
+    "ha": {
+      "ui:help": "If the job's `vnode` option names a virtual node, the job is shared through that node: set high availability on the virtual node and leave this section empty. Otherwise set it here, also for a job that creates its own node. How this collector identifies a job is on its integration page.",
+      "ui:order": [
+        "enabled",
+        "name",
+        "group"
+      ],
+      "group": {
+        "ui:placeholder": "dc1"
+      }
+    },
+    "autodetection_retry": {
+      "ui:help": "This option determines how frequently (in seconds) Netdata will retry data collection jobs that failed initially, with the value of 60 meaning it retries to start data collection jobs every 60 seconds, while setting it to 0 disables this retry mechanism entirely."
+    },
+    "timeout": {
+      "ui:help": "Accepts decimals for precise control (e.g., type 1.5 for 1.5 seconds)."
+    },
+    "ui:flavour": "tabs",
+    "ui:options": {
+      "tabs": [
+        {
+          "title": "Target",
+          "fields": [
+            "address",
+            "timeout",
+            "conf_path"
+          ]
+        },
+        {
+          "title": "TLS",
+          "fields": [
+            "use_tls",
+            "tls_skip_verify",
+            "tls_ca",
+            "tls_cert",
+            "tls_key"
+          ]
+        },
+        {
+          "title": "Customization",
+          "fields": [
+            "cumulative_stats"
+          ]
+        },
+        {
+          "title": "Collection",
+          "fields": [
+            "update_every",
+            "autodetection_retry"
+          ]
+        },
+        {
+          "title": "Virtual Node",
+          "fields": [
+            "vnode",
+            "ha"
+          ]
+        }
+      ]
+    }
+  }
+}

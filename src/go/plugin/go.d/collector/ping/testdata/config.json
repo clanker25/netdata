@@ -1,0 +1,17 @@
+{
+  "vnode": "ok",
+  "update_every": 123,
+  "autodetection_retry": 123,
+  "hosts": [
+    "ok"
+  ],
+  "network": "ok",
+  "privileged": true,
+  "packets": 123,
+  "payload_size": 8971,
+  "do_not_fragment": false,
+  "interval": 123.123,
+  "interface": "ok",
+  "jitter_ewma_samples": 123,
+  "jitter_sma_window": 123
+}

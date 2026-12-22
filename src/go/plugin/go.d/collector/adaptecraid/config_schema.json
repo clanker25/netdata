@@ -1,0 +1,28 @@
+{
+  "jsonSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Adaptec RAID collector configuration.",
+    "type": "object",
+    "properties": {
+      "update_every": {
+        "title": "Update every",
+        "description": "Data collection interval, in seconds.",
+        "type": "integer",
+        "minimum": 1,
+        "default": 10
+      },
+      "timeout": {
+        "title": "Timeout",
+        "description": "Command execution timeout, in seconds.",
+        "type": "number",
+        "minimum": 1.5,
+        "default": 2
+      }
+    }
+  },
+  "uiSchema": {
+    "timeout": {
+      "ui:help": "Applies separately to each of the two `arcconf` commands a collection runs. Accepts decimals, for example `1.5`."
+    }
+  }
+}

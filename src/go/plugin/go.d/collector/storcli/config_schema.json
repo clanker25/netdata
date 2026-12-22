@@ -1,0 +1,29 @@
+{
+  "jsonSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "StorCLI collector configuration.",
+    "type": "object",
+    "properties": {
+      "update_every": {
+        "title": "Update every",
+        "description": "Data collection interval, in seconds.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 10
+      },
+      "timeout": {
+        "title": "Timeout",
+        "description": "Command execution timeout, in seconds.",
+        "type": "number",
+        "minimum": 1.5,
+        "default": 2
+      }
+    },
+    "required": []
+  },
+  "uiSchema": {
+    "timeout": {
+      "ui:help": "Applies to each StorCLI query: one reads the controllers, the other the physical drives. Accepts decimals, for example `1.5`."
+    }
+  }
+}

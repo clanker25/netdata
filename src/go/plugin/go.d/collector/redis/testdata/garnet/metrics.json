@@ -1,0 +1,11 @@
+{
+  "connected_slaves": 1,
+  "database_expires_keys{db=\"db0\"}": 1,
+  "database_keys{db=\"db0\"}": 6,
+  "ping_latency_avg": 1,
+  "ping_latency_max": 0,
+  "ping_latency_min": 0,
+  "rdb_last_save_failed": 0,
+  "uptime_in_seconds": 0,
+  "used_memory_rss": 78344192
+}

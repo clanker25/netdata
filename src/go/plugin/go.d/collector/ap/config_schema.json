@@ -1,0 +1,50 @@
+{
+  "jsonSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Access Point collector configuration.",
+    "type": "object",
+    "properties": {
+      "update_every": {
+        "title": "Update every",
+        "description": "Data collection interval, in seconds.",
+        "type": "integer",
+        "minimum": 1,
+        "default": 20
+      },
+      "autodetection_retry": {
+        "title": "Detection retry",
+        "description": "How often to retry the initial connection when the job fails to start, in seconds. Zero disables retries.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 0
+      },
+      "binary_path": {
+        "title": "Binary path",
+        "description": "Path to the `iw` binary, or its name to look it up in `PATH`.",
+        "type": "string",
+        "default": "/usr/sbin/iw"
+      },
+      "timeout": {
+        "title": "Timeout",
+        "description": "Command execution timeout, in seconds.",
+        "type": "number",
+        "minimum": 0.5,
+        "default": 2
+      }
+    },
+    "required": [
+      "binary_path"
+    ]
+  },
+  "uiSchema": {
+    "autodetection_retry": {
+      "ui:help": "The job fails to start when no access point runs on this host. Set a retry interval to have the job start on its own later, for example when the access point starts after Netdata. A missing or rejected `iw` binary is not retried."
+    },
+    "binary_path": {
+      "ui:help": "The binary and every directory above it must be owned by root and must not be writable by group or others."
+    },
+    "timeout": {
+      "ui:help": "Applies to each `iw` command. At every collection the collector runs `iw dev` and one `iw` command per access point. Accepts decimals, for example `1.5`."
+    }
+  }
+}

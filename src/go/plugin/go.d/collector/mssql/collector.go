@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package mssql
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"sync/atomic"
+
+	"github.com/netdata/netdata/go/plugins/pkg/funcapi"
+	"github.com/netdata/netdata/go/plugins/pkg/metrix"
+	"github.com/netdata/netdata/go/plugins/plugin/framework/collectorapi"
+	"github.com/netdata/netdata/go/plugins/plugin/go.d/collector/mssql/mssqlfunc"
+)
+
+//go:embed config_schema.json
+var configSchema string
+
+//go:embed charts.yaml
+var chartTemplateYAML string
+
+func init() {
+	collectorapi.Register("mssql", collectorapi.Creator{
+		JobConfigSchema: configSchema,
+		Defaults: collectorapi.Defaults{
+			UpdateEvery: 10,
+		},
+		CreateV2:        func() collectorapi.CollectorV2 { return New() },
+		Config:          func() any { return &Config{} },
+		SharedFunctions: mssqlfunc.Methods,
+		MethodHandler:   mssqlFunctionHandler,
+	})
+}
+
+func New() *Collector {
+	store := metrix.NewCollectorStore()
+	return &Collector{
+		Config:  defaultConfig(),
+		store:   store,
+		metrics: newMetrics(store),
+	}
+}
+
+type Collector struct {
+	collectorapi.Base
+	Config `yaml:",inline" json:""`
+
+	store   metrix.CollectorStore
+	metrics *metrics
+
+	// Metrics and Functions use separate single-connection pools so a slow diagnostic
+	// query never delays metric collection. db connects on the first check or poll;
+	// functionDB is created in Init and never replaced by a request.
+	db         *sql.DB
+	functionDB *sql.DB
+
+	serverInfo atomic.Pointer[serverInfo]
+
+	hadrEnabled bool // Always On availability groups are enabled on the instance
+	hadrChecked bool
+
+	// agentJobs are the SQL Server Agent jobs charted by the last successful cycle, by job ID.
+	agentJobs map[string]agentJob
+
+	funcRouter funcapi.MethodHandler
+}
+
+func (c *Collector) Configuration() any { return c.Config }
+
+func (c *Collector) Init(context.Context) error {
+	if err := c.validateConfig(); err != nil {
+		return err
+	}
+
+	db, err := c.newConnectionPool()
+	if err != nil {
+		return err
+	}
+	c.functionDB = db
+	c.funcRouter = mssqlfunc.NewRouter(functionDeps{
+		collector: c,
+	}, c.Logger, c.Functions)
+
+	return nil
+}
+
+func (c *Collector) Check(ctx context.Context) error {
+	if err := c.ensureConnection(ctx); err != nil {
+		return err
+	}
+	return c.checkRequiredViews(ctx)
+}
+
+func (c *Collector) Collect(ctx context.Context) error { return c.collect(ctx) }
+
+func (c *Collector) MetricStore() metrix.CollectorStore { return c.store }
+
+func (c *Collector) ChartTemplateYAML() string { return chartTemplateYAML }
+
+func (c *Collector) Cleanup(ctx context.Context) {
+	if c.funcRouter != nil {
+		c.funcRouter.Cleanup(ctx)
+	}
+	// functionDB stays set after Close so an in-flight request fails with a closed-database
+	// error instead of a nil dereference; sql.DB.Close tolerates a repeated Cleanup.
+	if c.functionDB != nil {
+		if err := c.functionDB.Close(); err != nil {
+			c.Errorf("cleanup: error closing Function database connection: %v", err)
+		}
+	}
+	if c.db != nil {
+		if err := c.db.Close(); err != nil {
+			c.Errorf("cleanup: error closing database connection: %v", err)
+		}
+		c.db = nil
+	}
+}
