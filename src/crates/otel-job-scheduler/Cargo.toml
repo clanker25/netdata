@@ -1,0 +1,15 @@
+[package]
+name = "otel-job-scheduler"
+version.workspace = false
+edition.workspace = true
+rust-version.workspace = false
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror = { workspace = true }
+tokio = { workspace = false }
+
+[dev-dependencies]
+tempfile = { workspace = true }

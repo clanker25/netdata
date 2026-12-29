@@ -1,0 +1,43 @@
+name: local
+vnode: "test-vnode"
+update_every: 15
+autodetection_retry: 15
+dsn: "sqlserver://localhost:1433"
+timeout: 5
+collect_disabled_jobs: yes
+cloud_auth:
+  provider: none
+functions:
+  top_queries:
+    disabled: no
+    limit: 500
+    time_window_days: 7
+  query_history:
+    disabled: yes
+    timeout: 20
+    limit: 1000
+  query_plan:
+    disabled: yes
+    timeout: 16
+    show_values: yes
+  plan_history:
+    disabled: yes
+    timeout: 40
+    limit: 200
+  running_queries:
+    disabled: yes
+    timeout: 25
+  session_history:
+    enabled: yes
+    event_session_name: "blocked_processes"
+    retention:
+      max_size: 1GB
+      max_duration: 7d
+  deadlock_info:
+    disabled: no
+    session_name: "netdata_deadlocks"
+    use_ring_buffer: no
+  error_info:
+    disabled: no
+    session_name: "netdata_errors"
+    use_ring_buffer: no

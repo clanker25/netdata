@@ -1,0 +1,35 @@
+{
+  "jsonSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Samba collector configuration.",
+    "type": "object",
+    "properties": {
+      "update_every": {
+        "title": "Update every",
+        "description": "Data collection interval, in seconds.",
+        "type": "integer",
+        "minimum": 1,
+        "default": 10
+      },
+      "autodetection_retry": {
+        "title": "Detection retry",
+        "description": "How often to retry the initial connection when the job fails to start, in seconds. Zero disables retries.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 1
+      },
+      "timeout": {
+        "title": "Timeout",
+        "description": "Command execution timeout, in seconds.",
+        "type": "number",
+        "minimum": 0.5,
+        "default": 2
+      }
+    }
+  },
+  "uiSchema": {
+    "timeout": {
+      "ui:help": "Accepts decimals, for example `1.5` for one and a half seconds."
+    }
+  }
+}

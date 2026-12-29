@@ -1,0 +1,11 @@
+[package]
+name = "netdata-plugin-types"
+version.workspace = false
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bitflags = { workspace = true }
+serde = { workspace = false, features = ["derive"] }

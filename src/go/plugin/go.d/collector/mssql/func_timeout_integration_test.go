@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//go:build integration
+
+package mssql
+
+import (
+	"context"
+	"database/sql"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/netdata/netdata/go/plugins/pkg/confopt"
+	"github.com/netdata/netdata/go/plugins/pkg/funcapi"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestIntegration_FunctionsDoNotWaitForMetrics(t *testing.T) {
+	createQueryStoreDatabase(t, openAdmin(t))
+	for _, method := range functionIDs() {
+		t.Run(method, func(t *testing.T) {
+			c := newServerCollector(t)
+			require.NoError(t, c.Check(context.Background()))
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			busy, err := c.db.Conn(ctx)
+			require.NoError(t, err)
+			defer busy.Close()
+			waits := c.db.Stats().WaitCount
+
+			response := callFunction(ctx, c.funcRouter, method)
+			assert.Equal(t, 200, response.Status, response.Message)
+			assert.Equal(t, waits, c.db.Stats().WaitCount, "Functions must not wait for the metrics connection")
+		})
+	}
+}
+
+// The other Functions take a connection from the pool for each read.
+func TestIntegration_FunctionsUseOneConnection(t *testing.T) {
+	for _, method := range []string{"running-queries", "deadlock-info", "error-info"} {
+		t.Run(method, func(t *testing.T) {
+			c := newServerCollector(t)
+			require.NoError(t, c.Check(t.Context()))
+
+			// Any return to the pool between the version probe and the last read forces a new connection.
+			pool := functionPool(c, method)
+			pool.SetMaxIdleConns(0)
+			for calls := int64(1); calls <= 2; calls++ {
+				response := callFunction(t.Context(), c.funcRouter, method)
+				require.Equal(t, 200, response.Status, response.Message)
+				stats := pool.Stats()
+				assert.Zero(t, stats.InUse)
+				assert.Equal(t, calls, stats.MaxIdleClosed)
+			}
+		})
+	}
+}
+
+// functionPool returns the connections that a Function uses.
+func functionPool(c *Collector, method string) *sql.DB {
+	if method == "running-queries" {
+		return c.sessionDB
+	}
+	return c.functionDB
+}
+
+func TestIntegration_MetricsDoNotWaitForFunctions(t *testing.T) {
+	c := newServerCollector(t)
+	require.NoError(t, c.Check(context.Background()))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	// Occupy the Function connection as a long-running SQL query would, then verify
+	// a real handler queues there while a complete metric collection still succeeds.
+	busy, err := c.functionDB.Conn(ctx)
+	require.NoError(t, err)
+	defer busy.Close()
+	functionWaits := c.functionDB.Stats().WaitCount
+	metricWaits := c.db.Stats().WaitCount
+	done := make(chan *funcapi.FunctionResponse, 1)
+	go func() { done <- callFunction(ctx, c.funcRouter, "error-info") }()
+	require.Eventually(
+		t,
+		func() bool { return c.functionDB.Stats().WaitCount > functionWaits },
+		time.Second,
+		time.Millisecond,
+	)
+
+	require.NoError(t, collectCycle(t, c, ctx))
+	_, ok := c.MetricStore().Read().Value("user_connections", nil)
+	assert.True(t, ok, "the busy Function connection must not cause a metric gap")
+	assert.Equal(t, metricWaits, c.db.Stats().WaitCount)
+	require.NoError(t, busy.Close())
+	response := <-done
+	assert.Equal(t, 200, response.Status, response.Message)
+}
+
+func TestIntegration_FunctionPoolConcurrentFirstUse(t *testing.T) {
+	createQueryStoreDatabase(t, openAdmin(t))
+	c := newServerCollector(t)
+	assert.Zero(t, c.functionDB.Stats().OpenConnections, "Init must not dial")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	start := make(chan struct{})
+	methods := slices.DeleteFunc(functionIDs(), func(method string) bool { return method == "running-queries" })
+	done := make(chan *funcapi.FunctionResponse, len(methods))
+	for _, method := range methods {
+		go func() {
+			<-start
+			done <- callFunction(ctx, c.funcRouter, method)
+		}()
+	}
+	close(start)
+	for range methods {
+		response := <-done
+		assert.Equal(t, 200, response.Status, response.Message)
+	}
+	assert.Nil(t, c.db, "Functions must not initialize the metrics pool")
+	assert.Equal(t, 1, c.functionDB.Stats().MaxOpenConnections)
+	assert.Equal(t, 1, c.functionDB.Stats().OpenConnections)
+}
+
+func TestIntegration_FunctionPoolWaitCancellation(t *testing.T) {
+	for _, method := range functionIDs() {
+		t.Run(method, func(t *testing.T) {
+			c := newServerCollector(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			pool := functionPool(c, method)
+			busy, err := pool.Conn(ctx)
+			require.NoError(t, err)
+			defer busy.Close()
+			waits := pool.Stats().WaitCount
+			done := make(chan *funcapi.FunctionResponse, 1)
+			go func() { done <- callFunction(ctx, c.funcRouter, method) }()
+			require.Eventually(
+				t,
+				func() bool { return pool.Stats().WaitCount > waits },
+				time.Second,
+				time.Millisecond,
+			)
+			cancel()
+			response := <-done
+			assert.Equal(t, 499, response.Status, response.Message)
+			assert.Nil(t, c.db)
+		})
+	}
+}
+
+// A request can wait for another Function longer than the metrics timeout,
+// without exhausting its own budget or borrowing the metrics connection.
+func TestIntegration_FunctionTimeoutIndependentOfMetrics(t *testing.T) {
+	createQueryStoreDatabase(t, openAdmin(t))
+	for _, method := range functionIDs() {
+		t.Run(method, func(t *testing.T) {
+			c := newServerCollector(t)
+			c.Timeout = confopt.Duration(10 * time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			pool := functionPool(c, method)
+			busy, err := pool.Conn(ctx)
+			require.NoError(t, err)
+			done := make(chan error, 1)
+			go func() {
+				_, err := busy.ExecContext(ctx, "WAITFOR DELAY '00:00:00.100'")
+				busy.Close()
+				done <- err
+			}()
+			defer func() { assert.NoError(t, <-done) }()
+
+			response := callFunction(ctx, c.funcRouter, method)
+			assert.Equal(t, 200, response.Status, response.Message)
+			assert.Positive(t, pool.Stats().WaitCount, "the Function must traverse its busy production pool")
+		})
+	}
+}

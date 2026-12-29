@@ -1,0 +1,11 @@
+{
+  "update_every": 124,
+  "autodetection_retry": 123,
+  "leases_path": "ok",
+  "pools": [
+    {
+      "name": "ok",
+      "networks": "ok"
+    }
+  ]
+}

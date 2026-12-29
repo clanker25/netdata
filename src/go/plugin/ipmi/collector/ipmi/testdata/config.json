@@ -1,0 +1,7 @@
+{
+  "driver": "open",
+  "device": 1,
+  "update_every": 5,
+  "timeout": 5,
+  "collect_sel": true
+}

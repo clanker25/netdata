@@ -1,0 +1,15 @@
+name: websphere_mp
+display_name: IBM WebSphere MicroProfile
+description: |
+  Collects JVM, vendor, and REST endpoint metrics from WebSphere Liberty / Open Liberty
+  servers via the MicroProfile Metrics (Prometheus/OpenMetrics) endpoint.
+link: https://www.ibm.com/products/websphere-application-server
+categories:
+  - data-collection.applications
+icon: ibm.svg
+keywords:
+  - websphere
+  - liberty
+  - microprofile
+  - openmetrics
+ha_identity: "A job is identified by the host and port of `url`, or of `metrics_endpoint` when it is a full URL."

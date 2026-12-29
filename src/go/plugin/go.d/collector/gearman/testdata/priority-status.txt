@@ -1,0 +1,4 @@
+resize_image	4	3	1	2
+generate report	1	0	6	1
+send_email	2	5	7	3
+.

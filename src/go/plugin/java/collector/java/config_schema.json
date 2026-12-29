@@ -1,0 +1,77 @@
+{
+  "jsonSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Java application monitoring",
+    "type": "object",
+    "properties": {
+      "application": {
+        "title": "Application",
+        "description": "JAR file name without version and `.jar`, such as `orders` for `orders-1.4.jar`. The job covers all versions and all running copies.",
+        "type": "string",
+        "minLength": 1
+      },
+      "service": {
+        "title": "Service",
+        "description": "Name of the systemd service that runs the application, without `.service` and instance, such as `shop` for `shop@2.service`. Set either this or the account.",
+        "type": "string"
+      },
+      "account": {
+        "title": "Account",
+        "description": "Account that runs the application outside a systemd service: its name, or the numeric ID of an account without a local name.",
+        "type": "string"
+      },
+      "load": {
+        "title": "Load the agent",
+        "description": "When the OpenTelemetry Java agent gets into the application. By default it never does, and the job only counts the running JVMs.",
+        "type": "string",
+        "enum": [
+          "never",
+          "startup",
+          "runtime"
+        ],
+        "default": "never"
+      }
+    },
+    "required": [
+      "application"
+    ],
+    "if": {
+      "not": {
+        "required": [
+          "account"
+        ]
+      }
+    },
+    "then": {
+      "required": [
+        "service"
+      ]
+    },
+    "else": {
+      "properties": {
+        "service": {
+          "maxLength": 1
+        }
+      }
+    }
+  },
+  "uiSchema": {
+    "application": {
+      "ui:placeholder": "orders",
+      "ui:help": "Netdata creates the job of an application itself. If one is missing, the **Details** column of the **Java applications** table tells why.\n\nThe name of the job follows from the fields: `<application>@<service>`, or `<application>@~<account>` without a service. In the job name, every character other than letters, digits and hyphens becomes `_`. Netdata shortens very long names."
+    },
+    "service": {
+      "ui:placeholder": "shop"
+    },
+    "account": {
+      "ui:placeholder": "alice"
+    },
+    "load": {
+      "ui:widget": "radio",
+      "ui:options": {
+        "inline": true
+      },
+      "ui:help": "- **never**: Netdata loads nothing, accepts no metrics and needs no root rights for this application.\n- **startup**: The agent starts together with the application, so running requests never stall. Netdata checks the running JVM, and then the **Details** column of the **Java applications** table shows the launch option. You add it to the service or start script and restart the application. Netdata never edits a service.\n- **runtime**: Netdata loads the agent into running JVMs, one at a time. This can stall requests for a second or longer. After a restart, Netdata loads it again.\n\nThe agent uses CPU and memory until the application restarts, also after you change this back to `never`. With the launch option, every start loads the agent, whatever is set here. Remove the option to stop that."
+    }
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "blocked_clients": 0,
+  "command_calls{command=\"INFO\"}": 1,
+  "command_usec_per_call{command=\"INFO\"}": 0,
+  "command_usec{command=\"INFO\"}": 1,
+  "connected_clients": 1,
+  "connected_slaves": 0,
+  "database_expires_keys{db=\"db0\"}": 0,
+  "database_keys{db=\"db0\"}": 1,
+  "keyspace_hit_rate": 0,
+  "ping_latency_avg": 0,
+  "ping_latency_max": 0,
+  "ping_latency_min": 1,
+  "total_commands_processed": 1,
+  "total_connections_received": 1,
+  "total_net_input_bytes": 16,
+  "total_net_output_bytes": 0,
+  "uptime_in_seconds": 0,
+  "used_memory_lua": 319489,
+  "used_memory_rss": 39284736
+}

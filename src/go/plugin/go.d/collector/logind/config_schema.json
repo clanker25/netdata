@@ -1,0 +1,41 @@
+{
+  "jsonSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "Logind collector configuration.",
+    "type": "object",
+    "properties": {
+      "update_every": {
+        "title": "Update every",
+        "description": "Data collection interval, in seconds.",
+        "type": "integer",
+        "minimum": 1,
+        "default": 1
+      },
+      "autodetection_retry": {
+        "title": "Detection retry",
+        "description": "How often to retry the initial connection when the job fails to start, in seconds. Zero disables retries.",
+        "type": "integer",
+        "minimum": 0,
+        "default": 0
+      },
+      "timeout": {
+        "title": "Timeout",
+        "description": "D-Bus request timeout, in seconds.",
+        "type": "number",
+        "minimum": 0.5,
+        "default": 0
+      }
+    }
+  },
+  "uiSchema": {
+    "update_every": {
+      "ui:help": "At each collection, Netdata sends one request to systemd-logind for every session and every user. Use a longer interval on hosts with hundreds of sessions."
+    },
+    "autodetection_retry": {
+      "ui:help": "The job fails to start when the D-Bus system bus or systemd-logind is not available. With a retry interval, the job starts on its own when they become available."
+    },
+    "timeout": {
+      "ui:help": "Applies to connecting to D-Bus and to each request to systemd-logind. Accepts decimals, for example `1.5`."
+    }
+  }
+}

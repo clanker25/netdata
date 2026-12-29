@@ -1,0 +1,15 @@
+{
+  "tcp_server": {
+    "processing": 0,
+    "connections": 0,
+    "sessions": {
+      "2xx": 1,
+      "4xx": 1,
+      "5xx": 1,
+      "total": 0
+    },
+    "discarded": 0,
+    "received": 0,
+    "sent": 0
+  }
+}

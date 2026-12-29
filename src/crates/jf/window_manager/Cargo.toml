@@ -1,0 +1,9 @@
+[package]
+name = "window_manager"
+version.workspace = false
+edition.workspace = false
+rust-version.workspace = true
+
+[dependencies]
+error = { workspace = true }
+memmap2 = { workspace = true }

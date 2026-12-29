@@ -1,0 +1,183 @@
+{
+  "process": "mongod",
+  "opcounters": {
+    "insert": 0,
+    "query": 75,
+    "update": 60,
+    "delete": 7,
+    "getmore": 5110,
+    "command": 125531
+  },
+  "opLatencies": {
+    "reads": {
+      "latency": 1009868,
+      "ops": 5111
+    },
+    "writes": {
+      "latency": 0,
+      "ops": 0
+    },
+    "commands": {
+      "latency": 46432082,
+      "ops": 125412
+    }
+  },
+  "connections": {
+    "current": 19,
+    "available": 838841,
+    "totalCreated": 77,
+    "active": 7,
+    "threaded": 19,
+    "exhaustIsMaster": 1,
+    "exhaustHello": 2,
+    "awaitingTopologyChanges": 4
+  },
+  "network": {
+    "bytesIn": 38851356,
+    "bytesOut": 706335837,
+    "numRequests": 130530,
+    "numSlowDNSOperations": 1,
+    "numSlowSSLOperations": 0
+  },
+  "mem": {
+    "resident": 185,
+    "virtual": 2883
+  },
+  "metrics": {
+    "cursor": {
+      "totalOpened": 2,
+      "timedOut": 0,
+      "open": {
+        "noTimeout": 1,
+        "total": 1
+      },
+      "lifespan": {
+        "lessThan1Second": 0,
+        "lessThan5Seconds": 1,
+        "lessThan15Seconds": 1,
+        "lessThan30Seconds": 1,
+        "lessThan1Minute": 0,
+        "lessThan10Minutes": 0,
+        "greaterThanOrEqual10Minutes": 0
+      }
+    },
+    "document": {
+      "deleted": 7,
+      "inserted": 0,
+      "returned": 1699,
+      "updated": 52
+    },
+    "queryExecutor": {
+      "scanned": 61,
+      "scannedObjects": 1750
+    }
+  },
+  "extra_info": {
+    "page_faults": 1
+  },
+  "asserts": {
+    "regular": 0,
+    "warning": 0,
+    "msg": 0,
+    "user": 246,
+    "tripwire": 0,
+    "rollovers": 0
+  },
+  "transactions": {
+    "currentActive": 1,
+    "currentInactive": 0,
+    "currentOpen": 0,
+    "currentPrepared": 0,
+    "totalAborted": 0,
+    "totalCommitted": 0,
+    "totalStarted": 0,
+    "totalPrepared": 0
+  },
+  "globalLock": {
+    "currentQueue": {
+      "readers": 0,
+      "writers": 0
+    },
+    "activeClients": {
+      "readers": 1,
+      "writers": 0
+    }
+  },
+  "tcmalloc": {
+    "generic": {
+      "current_allocated_bytes": 109050647
+    },
+    "tcmalloc": {
+      "pageheap_free_bytes": 13959168,
+      "pageheap_unmapped_bytes": 126976,
+      "central_cache_free_bytes": 406670,
+      "transfer_cache_free_bytes": 1179264,
+      "thread_cache_free_bytes": 2490832
+    }
+  },
+  "locks": {
+    "Global": {
+      "acquireCount": {
+        "R": 0,
+        "W": 6,
+        "r": 437905,
+        "w": 174228
+      }
+    },
+    "Database": {
+      "acquireCount": {
+        "R": 0,
+        "W": 3,
+        "r": 50971,
+        "w": 172539
+      }
+    },
+    "Collection": {
+      "acquireCount": {
+        "R": 0,
+        "W": 6,
+        "r": 336370,
+        "w": 172523
+      }
+    },
+    "Mutex": {
+      "acquireCount": {
+        "R": 0,
+        "W": 0,
+        "r": 245077,
+        "w": 0
+      }
+    },
+    "oplog": {
+      "acquireCount": {
+        "R": 0,
+        "W": 1,
+        "r": 16789,
+        "w": 1
+      }
+    }
+  },
+  "wiredTiger": {
+    "concurrentTransactions": {
+      "write": {
+        "out": 0,
+        "available": 128
+      },
+      "read": {
+        "out": 1,
+        "available": 128
+      }
+    },
+    "cache": {
+      "bytes currently in the cache": 814375,
+      "tracked dirty bytes in the cache": 456446,
+      "unmodified pages evicted": 0,
+      "modified pages evicted": 0,
+      "pages read into cache": 109,
+      "pages written from cache": 3177
+    }
+  },
+  "repl": {
+    "setName": "replicaset"
+  }
+}

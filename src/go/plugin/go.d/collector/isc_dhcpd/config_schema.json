@@ -1,0 +1,100 @@
+{
+  "jsonSchema": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "title": "ISC DHCP collector configuration.",
+    "type": "object",
+    "properties": {
+      "leases_path": {
+        "title": "Lease file",
+        "description": "Absolute path of the lease file that the ISC DHCP server writes.",
+        "type": "string",
+        "default": "/var/lib/dhcp/dhcpd.leases",
+        "pattern": "^/"
+      },
+      "pools": {
+        "title": "Address pools",
+        "description": "Address pools to monitor. Each pool gets its own charts.",
+        "type": [
+          "array",
+          "null"
+        ],
+        "items": {
+          "title": "Address pool",
+          "type": "object",
+          "properties": {
+            "name": {
+              "title": "Name",
+              "description": "Name that identifies the pool in charts and alerts. It must be different for each pool of the job.",
+              "type": "string"
+            },
+            "networks": {
+              "title": "Addresses",
+              "description": "Addresses of the pool: IPv4 or IPv6 addresses, ranges and subnets, separated by spaces.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "networks"
+          ]
+        },
+        "uniqueItems": false,
+        "minItems": 1
+      },
+      "update_every": {
+        "title": "Update every",
+        "description": "Data collection interval, in seconds.",
+        "type": "integer",
+        "minimum": 1,
+        "default": 2
+      },
+      "autodetection_retry": {
+        "title": "Detection retry",
+        "description": "How often to retry the initial lease file check when the job fails to start, in seconds. Zero disables retries.",
+        "type": "integer",
+        "minimum": 1,
+        "default": 0
+      }
+    },
+    "required": [
+      "pools"
+    ]
+  },
+  "uiSchema": {
+    "ui:flavour": "tabs",
+    "ui:options": {
+      "tabs": [
+        {
+          "title": "Target",
+          "fields": [
+            "leases_path",
+            "pools"
+          ]
+        },
+        {
+          "title": "Collection",
+          "fields": [
+            "update_every",
+            "autodetection_retry"
+          ]
+        }
+      ]
+    },
+    "leases_path": {
+      "ui:help": "The default is the path of the Debian and Ubuntu packages. Red Hat Enterprise Linux and its derivatives use `/var/lib/dhcpd/dhcpd.leases`. The DHCPv6 server writes a separate file, `dhcpd6.leases` in the same directory: add another job for it."
+    },
+    "pools": {
+      "ui:listFlavour": "list",
+      "items": {
+        "name": {
+          "ui:placeholder": "office",
+          "ui:help": "Names that differ only in spaces, dots and underscores, such as `floor 1` and `floor.1`, cannot be used together in one job."
+        },
+        "networks": {
+          "ui:placeholder": "192.0.2.100-192.0.2.200",
+          "ui:help": "Use the addresses of the `range` statements in `dhcpd.conf`, so that utilization is the share of the addresses that the server can lease.\n\nExamples:\n\n- `192.0.2.100-192.0.2.200`\n- `192.0.2.0/24`\n- `2001:db8::100-2001:db8::1ff`"
+        }
+      }
+    }
+  }
+}

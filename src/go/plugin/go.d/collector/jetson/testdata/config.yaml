@@ -1,0 +1,3 @@
+name: localhost
+update_every: 4
+allow_privileged: false

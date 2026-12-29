@@ -1,0 +1,763 @@
+plugin_name: go.d.plugin
+modules:
+  - meta:
+      id: collector-go.d.plugin-nats
+      plugin_name: go.d.plugin
+      module_name: nats
+      monitored_instance:
+        name: NATS
+        description: "Monitor NATS servers: health, traffic, connections, JetStream, accounts, routes, gateways, and leaf nodes."
+        link: https://nats.io/
+        icon_filename: nats.svg
+        categories:
+          - data-collection.databases
+      keywords:
+        - nats
+        - nats-server
+        - jetstream
+        - message broker
+        - messaging
+        - pub/sub
+      related_resources:
+        integrations:
+          list: []
+      info_provided_to_referring_integrations:
+        description: ""
+    overview:
+      data_collection:
+        metrics_description: |
+          Monitor a NATS server through its monitoring port:
+
+          - **Server**: health, traffic, messages, client connections, CPU and memory use, and uptime.
+          - **JetStream**: status, streams, consumers, stored messages, memory and file storage, and API requests and errors.
+          - **Accounts**: traffic, connections, subscriptions, slow consumers, and leaf nodes of every account.
+          - **Connections between servers**: traffic, messages, and subscriptions of every route, gateway connection, and leaf node connection.
+
+          One job monitors one server. In a NATS cluster, add a job for each server.
+        method_description: |
+          Every time Netdata collects data, it sends seven `GET` requests to the [monitoring port](https://docs.nats.io/learn/monitoring/monitoring-endpoints) of NATS, 8222 by convention. Netdata only reads and changes nothing in NATS.
+
+          | Endpoint | Metrics |
+          |---|---|
+          | `/healthz` | Result of the health check that `healthz_check` selects. |
+          | `/varz` | Server, and requests to the monitoring port itself. |
+          | `/accstatz?unused=1` | Accounts, including those without connections. |
+          | `/routez` | Routes to the other servers of the cluster. |
+          | `/gatewayz` | Gateway connections to and from other clusters. |
+          | `/leafz` | Leaf node connections. |
+          | `/jsz` | JetStream. |
+      supported_platforms:
+        include: []
+        exclude: []
+      multi_instance: true
+      additional_permissions:
+        description: |
+          NATS needs no user or permission for Netdata: its monitoring port has no authentication. The `netdata` user needs read access to the files in `bearer_token_file`, `tls_ca`, `tls_cert`, and `tls_key`, when you set these options.
+      default_behavior:
+        auto_detection:
+          description: |
+            The stock configuration defines no jobs. The Netdata Agent [service discovery](/src/collectors/SERVICE-DISCOVERY.md) creates them automatically:
+
+            - The `net_listeners` discoverer matches processes named `nats-server` that listen on port 8222, and creates a job named `local` with the discovered address. The rule lives in `go.d/sd/net_listeners.conf`.
+            - The `docker` discoverer matches containers of the official `nats` image that expose port 8222, and creates a job named `docker_` followed by the container name. The rule lives in `go.d/sd/docker.conf`.
+
+            The discovered jobs use `http://` without a path. Add a job yourself when the monitoring port uses another number, HTTPS, or an `http_base_path`, or when the container runs another image.
+        limits:
+          description: |
+            - Netdata sends the requests in the order of the table above, and stops at the first one that fails. The charts of that request and of the requests after it show gaps until the next successful collection. Without an answer from `/healthz`, all charts show gaps.
+            - When a cluster has no configured name, the `cluster_name` label can differ between its servers. Each server generates a name, and `/varz` keeps reporting it after the servers agree on one. To avoid this, set `name` in the `cluster` block of the NATS configuration of every server, and restart NATS.
+            - Accounts, gateways, or leaf nodes whose names differ only in dots, spaces, and underscores, such as the accounts `app.one` and `app_one`, share their charts, which then show the sum of their values.
+        performance_impact:
+          description: |
+            Netdata sends seven requests every second by default. The responses grow with the number of accounts, routes, gateway connections, and leaf node connections. Every account adds seven charts, every route three, and every gateway or leaf node connection four. On a server with thousands of accounts, increase `update_every`.
+
+            With `healthz_check: default`, NATS checks every stream and consumer on the server at each request. If JetStream holds many of them, `js-enabled-only` is cheaper.
+    setup:
+      prerequisites:
+        list:
+          - title: Enable the monitoring port
+            description: |
+              NATS does not open its monitoring port by default. The official Docker image does, unless you replace its configuration file or start it with your own arguments. For example, `docker run nats -js` does not open the port, and `docker run nats -js -m 8222` does.
+
+              1. Add the port to the NATS configuration file. The monitoring port has no authentication, so listen only on the address that Netdata connects to:
+
+                 ```text
+                 http: "127.0.0.1:8222"
+                 ```
+
+                 To accept connections on all addresses of the server, use `http_port: 8221` instead, and restrict access with a firewall. The command line option `-m 8222` does the same.
+
+              2. Restart NATS. A reload does not open the port.
+
+              3. Check that the monitoring port answers. The answer must be `{"status":"ok"}`, or a JSON object with another `status` when NATS is not healthy:
+
+                 ```bash
+                 curl http://127.0.0.1:8222/healthz
+                 ```
+      configuration:
+        file:
+          name: go.d/nats.conf
+        options:
+          description: |
+            The following options can be defined globally: update_every, autodetection_retry.
+          folding:
+            title: Config options
+            enabled: true
+          list:
+            - name: url
+              description: URL of the NATS monitoring port.
+              default_value: http://127.0.0.1:8222
+              required: true
+              group: Target
+              detailed_description: |
+                Netdata adds the endpoint paths, such as `/varz`, to this URL.
+
+                | NATS configuration | URL |
+                |---|---|
+                | `http_port: 8221` | `http://127.0.0.1:8222` |
+                | `https_port: 8221` | `https://127.0.0.1:8222` |
+                | `http_port: 8223` and `http_base_path: /nats` | `http://127.0.0.1:8222/nats` |
+            - name: timeout
+              description: HTTP request timeout, in seconds.
+              default_value: 1
+              required: false
+              group: Target
+              detailed_description: |
+                It applies to each of the seven requests.
+
+            - name: healthz_check
+              description: Health check that NATS runs for the server health chart.
+              default_value: default
+              required: false
+              group: Health Check
+              detailed_description: |
+                Every check requires that NATS accepts client connections. They differ in what they check in JetStream:
+
+                | Value | JetStream checks |
+                |---|---|
+                | `default` | JetStream runs, has contact with the leader of the JetStream cluster, and the streams and consumers on this server are ready and up to date. |
+                | `js-enabled-only` | JetStream runs. |
+                | `js-server-only` | None since NATS 2.11. Older versions make the checks of `default`, but skip the streams and consumers when the server is part of a JetStream cluster. |
+
+                On a server without JetStream in its configuration, all three give the same result. After a restart, `default` reports `error` until the streams have caught up. Choose `js-enabled-only` if you do not want that.
+
+            - name: username
+              description: Username for HTTP basic authentication.
+              default_value: ""
+              required: false
+              group: Auth
+              detailed_description: |
+                The monitoring port of NATS has no authentication. Set the options of this group only when a reverse proxy in front of it requires a login. The users of the NATS configuration do not apply here.
+            - name: password
+              description: Password for HTTP basic authentication.
+              default_value: ""
+              required: false
+              group: Auth
+            - name: bearer_token_file
+              description: Path to a file with a bearer token for HTTP authentication. It takes priority over the username and password.
+              default_value: ""
+              required: false
+              group: Auth
+
+            - name: tls_skip_verify
+              description: Skip verification of the server certificate chain and hostname.
+              default_value: no
+              required: false
+              group: TLS
+            - name: tls_ca
+              description: Path to a CA bundle used to verify the server certificate. Leave empty to use the system trust store.
+              default_value: ""
+              required: false
+              group: TLS
+            - name: tls_cert
+              description: Path to a client certificate file for mutual TLS. Requires a client key.
+              default_value: ""
+              required: false
+              group: TLS
+              detailed_description: |
+                The monitoring port of NATS does not ask for a client certificate, even with `verify: false` in its TLS configuration, unless NATS also checks client certificates with OCSP (`ocsp_peer`). Set it for such a server, or for a reverse proxy that asks for one.
+            - name: tls_key
+              description: Path to the client key file for mutual TLS. Requires a client certificate.
+              default_value: ""
+              required: false
+              group: TLS
+
+            - name: proxy_url
+              description: HTTP proxy URL. Leave empty to use the proxy environment variables.
+              default_value: ""
+              required: false
+              group: Proxy
+            - name: proxy_username
+              description: Username for proxy authentication.
+              default_value: ""
+              required: false
+              group: Proxy
+            - name: proxy_password
+              description: Password for proxy authentication.
+              default_value: ""
+              required: false
+              group: Proxy
+
+            - name: headers
+              description: HTTP headers to add to every request. Refer to a secret as `${env:VARIABLE}` instead of entering its value.
+              default_value: ""
+              required: false
+              group: Request
+              detailed_description: |
+                A map of header names and values, for example a header that a reverse proxy in front of NATS expects:
+
+                ```yaml
+                headers:
+                  X-Api-Key: ${env:NATS_PROXY_KEY}
+                ```
+
+                See [secrets](/src/collectors/SECRETS.md) for the other ways to refer to a secret.
+            - name: not_follow_redirects
+              description: Treat a redirect as an error instead of following it.
+              default_value: no
+              required: false
+              group: Request
+
+            - name: update_every
+              description: Data collection interval, in seconds.
+              default_value: 0
+              required: false
+              group: Collection
+            - name: autodetection_retry
+              description: How often to retry the initial connection when the job fails to start, in seconds. Zero disables retries.
+              default_value: 0
+              required: false
+              group: Collection
+              detailed_description: |
+                Set it if NATS can start later than Netdata. Without retries, a job that fails to start stays failed until it is restarted.
+
+            - name: vnode
+              description: "Associates this job with a [Virtual Node](https://learn.netdata.cloud/docs/netdata-agent/configuration/organize-systems-metrics-and-alerts#virtual-nodes)."
+              default_value: ""
+              required: false
+              group: Virtual Node
+            - name: ha
+              description: "Share this job with the other Netdata Agents of a high availability group: one Agent collects it at a time, and another takes over when that Agent stops. Experimental: it needs the high availability plugin (`ha.plugin`) on every Agent of the group."
+              default_value: ""
+              required: false
+              group: Virtual Node
+              detailed_description: |
+                A job is identified by the host and port of `url`.
+        examples:
+          folding:
+            title: Config
+            enabled: true
+          list:
+            - name: Basic
+              description: NATS on the same host.
+              folding:
+                enabled: false
+              config: |
+                jobs:
+                  - name: local
+                    url: http://127.0.0.1:8222
+            - name: HTTPS with a private CA
+              description: For a NATS server with `https_port`, whose certificate your own certificate authority signed.
+              config: |
+                jobs:
+                  - name: internal
+                    url: https://nats.example.com:8222
+                    tls_ca: /etc/ssl/certs/internal-ca.pem
+            - name: Reverse proxy with a login
+              description: NATS behind a reverse proxy that requires a user name and password. The password comes from the environment of the Netdata service.
+              config: |
+                jobs:
+                  - name: proxied
+                    url: https://proxy.example.com/nats
+                    username: netdata
+                    password: ${env:NATS_PROXY_PASSWORD}
+            - name: Health check without streams
+              description: Reports a server as healthy while its streams and consumers still catch up.
+              config: |
+                jobs:
+                  - name: local
+                    url: http://127.0.0.1:8222
+                    healthz_check: js-enabled-only
+            - name: Servers of a cluster
+              description: One job for each server.
+              config: |
+                jobs:
+                  - name: nats1
+                    url: http://nats1.example.com:8222
+
+                  - name: nats2
+                    url: http://nats2.example.com:8222
+
+                  - name: nats3
+                    url: http://nats3.example.com:8222
+    troubleshooting:
+      errors:
+        list:
+          - error: "error on HTTP request to '`url`/healthz': Get \"`url`/healthz\": dial tcp `address`: connect: connection refused"
+            cause: |
+              Nothing listens at the address and port in `url`. NATS is down, its monitoring port is not enabled, or it uses another port. If Netdata runs in a container, `127.0.0.1` is the container itself, not the host.
+            fix: |
+              Enable the monitoring port as described in Prerequisites. When it is open, NATS logs its address at startup, such as `Starting http monitor on 0.0.0.0:8222`. If NATS starts later than Netdata, also set `autodetection_retry`.
+          - error: "error on HTTP request to '`url`/healthz': Get \"`url`/healthz\": context deadline exceeded"
+            cause: |
+              NATS did not answer within `timeout`. The address is wrong, a firewall drops the requests, or NATS is too busy to answer in time. The message can also end with `net/http: request canceled (Client.Timeout exceeded while awaiting headers)`, and it can name the other endpoints.
+            fix: |
+              Send the request from the Netdata host, and see how long it takes:
+
+              ```bash
+              curl -w '%{time_total}\n' http://127.0.0.1:8222/healthz
+              ```
+
+              If it succeeds but is slow, increase `timeout`, or set `healthz_check: js-enabled-only` if the server holds many streams. If it never finishes, check the address and the firewall.
+          - error: "error on HTTP request to '`url`/healthz': Get \"`url`/healthz\": dial tcp: lookup `host` on `resolver`: no such host"
+            cause: |
+              The Netdata host cannot resolve the host name in `url`.
+            fix: |
+              Correct the host name, or use the IP address of the server.
+          - error: "error on HTTP request to '`url`/healthz': Get \"`url`/healthz\": net/http: HTTP/1.x transport connection broken: malformed HTTP status code \"`json`\""
+            cause: |
+              `url` points at the client port of NATS, 4222 by default, instead of its monitoring port.
+            fix: |
+              Set the monitoring port in `url`, 8222 by convention.
+          - error: "GET '`url`/healthz' returned HTTP status code: 400"
+            cause: |
+              `url` starts with `http://`, but NATS serves the monitoring port over HTTPS (`https_port`). Jobs that service discovery creates always use `http://`.
+            fix: |
+              Add a job with `https://` in `url`. If your own certificate authority signed the certificate, also set `tls_ca`.
+          - error: "error on HTTP request to '`url`/healthz': Get \"`url`/healthz\": http: server gave HTTP response to HTTPS client"
+            cause: |
+              `url` starts with `https://`, but NATS serves the monitoring port over plain HTTP (`http_port`).
+            fix: |
+              Use `http://` in `url`, or set `https_port` instead of `http_port` in the NATS configuration.
+          - error: "error on HTTP request to '`url`/healthz': Get \"`url`/healthz\": tls: failed to verify certificate: x509: certificate signed by unknown authority"
+            cause: |
+              NATS uses a self-signed certificate, or one from a certificate authority that the Netdata host does not trust.
+            fix: |
+              Set `tls_ca` to the certificate of the authority that signed the NATS certificate. For a self-signed certificate, set it to the certificate itself. To skip the verification instead, set `tls_skip_verify: yes`.
+          - error: "GET '`url`/healthz' returned HTTP status code: 404"
+            cause: |
+              NATS sets `http_base_path`, and `url` does not end with that path. Or another web server answers at `url`.
+            fix: |
+              Add the path to `url`, such as `http://127.0.0.1:8222/nats`, or correct the address and port.
+          - error: "GET '`url`/healthz' returned HTTP status code: 401"
+            cause: |
+              A reverse proxy in front of NATS requires a login. The monitoring port itself never answers with this code.
+            fix: |
+              Set `username` and `password`, or `bearer_token_file`, to the credentials that the proxy accepts.
+          - error: "error on parsing response from '`url`/healthz': invalid character `'<'` looking for beginning of value"
+            cause: |
+              Another web server answers at `url`, with an HTML page.
+            fix: |
+              Set `url` to the address of the NATS monitoring port.
+          - error: "not a NATS health response: '/healthz' returned no status"
+            cause: |
+              The server at `url` answers with JSON, but without the status that NATS reports. `url` points at another service.
+            fix: |
+              Set `url` to the address of the NATS monitoring port.
+          - error: "The Server Health Probe Status chart shows `error`"
+            cause: |
+              NATS answers, but its own health check fails. With `healthz_check: default`, this includes streams and consumers that are not ready, for example while they catch up after a restart.
+            fix: |
+              Ask NATS for the reason, which is in the `error` field of the answer. NATS also logs it as `Healthcheck failed`:
+
+              ```bash
+              curl http://127.0.0.1:8222/healthz
+              ```
+          - error: "incomplete NATS poll: `reason`"
+            cause: |
+              A request after `/healthz` failed during collection. The charts of that request and of the requests after it show gaps. Netdata logs this warning at most once an hour.
+            fix: |
+              The reason names the request. For a timeout, increase `timeout`.
+          - error: "error on HTTP request to '`address`': Get \"`address`\": unsupported protocol scheme \"`scheme`\""
+            cause: |
+              The value of `url` does not start with `http://` or `https://`, for example `localhost:8222`, or it is a client address such as `nats://127.0.0.1:4222`.
+            fix: |
+              Set `url` to the address of the monitoring port, starting with `http://` or `https://`: `http://localhost:8222`.
+          - error: "create '/healthz' request: the URL cannot be parsed; check that it starts with a scheme such as 'http://', that the host and port are valid, and that special characters in a user name or password are percent-encoded"
+            cause: |
+              The value of `url` is an IP address without a scheme, for example `127.0.0.1:8222`, or its port is not a number. The message does not quote `url`, because it can contain a password.
+            fix: |
+              Start `url` with `http://` or `https://`, and check the port.
+          - error: "create '/healthz' request: bearer token file: open \"`path`\": `reason`"
+            cause: |
+              The file in `bearer_token_file` does not exist on the Netdata host or in the Netdata container, or the `netdata` user cannot read it.
+            fix: |
+              Create the file, correct the path, or give the `netdata` user read access.
+          - error: "init HTTP client: error on creating TLS config: `reason`"
+            cause: |
+              A file in `tls_ca`, `tls_cert`, or `tls_key` does not exist or the `netdata` user cannot read it (`could not read`), or it is not a valid PEM file (`could not parse`).
+            fix: |
+              The message names the file. Correct the path, give the `netdata` user read access, or convert the file to PEM. Then restart the job: it does not try again by itself.
+          - error: "job output: collector lifecycle failed; resolved configuration details redacted"
+            cause: |
+              The job failed, and it uses a secret reference such as `${env:NATS_PROXY_PASSWORD}`. Netdata hides the details of every error of such a job, because they can contain the secret.
+            fix: |
+              To see the full message, copy the job under another name, replace the secret reference with a made-up value, and run the collector in debug mode (see Diagnostics). Remove the copy when you have the reason.
+    metrics:
+      folding:
+        title: Metrics
+        enabled: true
+      description: |
+        Traffic and messages are named from the point of view of this server: `in` and `received` came to it, `out` and `sent` left it.
+
+        Charts of accounts, routes, gateway connections, and leaf node connections that NATS no longer reports go away after the next complete collection.
+      availability: []
+      scopes:
+        - name: server
+          description: "These metrics refer to the NATS server and to JetStream on this server."
+          labels:
+            - name: cluster_name
+              description: "Name of the NATS cluster that the server belongs to. NATS generates one when the cluster has no configured name. `[none]` when the server is not part of a cluster."
+            - name: server_id
+              description: "ID that NATS generates each time the server starts."
+            - name: server_name
+              description: "Name of the server, set with `server_name` in the NATS configuration. Without it, the same as `server_id`."
+          metrics:
+            - name: nats.server_traffic
+              description: Server Traffic
+              unit: bytes/s
+              chart_type: area
+              dimensions:
+                - name: received
+                - name: sent
+            - name: nats.server_messages
+              description: Server Messages
+              unit: messages/s
+              chart_type: line
+              dimensions:
+                - name: received
+                - name: sent
+            - name: nats.server_connections
+              description: Server Active Connections
+              unit: connections
+              chart_type: line
+              dimensions:
+                - name: active
+            - name: nats.server_connections_rate
+              description: Server Connections
+              unit: connections/s
+              chart_type: line
+              dimensions:
+                - name: connections
+            - name: nats.server_health_probe_status
+              description: Server Health Probe Status
+              unit: status
+              chart_type: line
+              dimensions:
+                - name: ok
+                - name: error
+            - name: nats.server_cpu_usage
+              description: Server CPU Usage
+              unit: percent
+              chart_type: area
+              dimensions:
+                - name: used
+            - name: nats.server_mem_usage
+              description: Server Memory Usage
+              unit: bytes
+              chart_type: area
+              dimensions:
+                - name: used
+            - name: nats.server_uptime
+              description: Server Uptime
+              unit: seconds
+              chart_type: line
+              dimensions:
+                - name: uptime
+            - name: nats.jetstream_status
+              description: JetStream Status
+              unit: status
+              chart_type: line
+              dimensions:
+                - name: enabled
+                - name: disabled
+            - name: nats.jetstream_streams
+              description: JetStream Streams
+              unit: streams
+              chart_type: line
+              dimensions:
+                - name: active
+            - name: nats.jetstream_streams_storage_bytes
+              description: JetStream Bytes
+              unit: bytes
+              chart_type: area
+              dimensions:
+                - name: used
+            - name: nats.jetstream_streams_storage_messages
+              description: JetStream Messages
+              unit: messages
+              chart_type: line
+              dimensions:
+                - name: stored
+            - name: nats.jetstream_consumers
+              description: JetStream Consumers
+              unit: consumers
+              chart_type: line
+              dimensions:
+                - name: active
+            - name: nats.jetstream_api_requests
+              description: JetStream API Requests
+              unit: requests/s
+              chart_type: line
+              dimensions:
+                - name: requests
+            - name: nats.jetstream_api_errors
+              description: JetStream API Errors
+              unit: errors/s
+              chart_type: line
+              dimensions:
+                - name: errors
+            - name: nats.jetstream_api_inflight
+              description: JetStream API Inflight
+              unit: requests
+              chart_type: line
+              dimensions:
+                - name: inflight
+            - name: nats.jetstream_memory_used
+              description: JetStream Used Memory
+              unit: bytes
+              chart_type: area
+              dimensions:
+                - name: used
+            - name: nats.jetstream_storage_used
+              description: JetStream Used Storage
+              unit: bytes
+              chart_type: line
+              dimensions:
+                - name: used
+        - name: http endpoint
+          description: "These metrics refer to an endpoint of the monitoring port. They include the requests of Netdata. NATS does not count the requests to `/stacksz`, `/ipqueuesz`, and `/raftz`, so their charts stay at zero."
+          labels:
+            - name: cluster_name
+              description: "Name of the NATS cluster that the server belongs to. NATS generates one when the cluster has no configured name. `[none]` when the server is not part of a cluster."
+            - name: server_id
+              description: "ID that NATS generates each time the server starts."
+            - name: server_name
+              description: "Name of the server, set with `server_name` in the NATS configuration. Without it, the same as `server_id`."
+            - name: http_endpoint
+              description: "Path of the endpoint, such as `/varz`."
+          metrics:
+            - name: nats.http_endpoint_requests
+              description: HTTP Endpoint Requests
+              unit: requests/s
+              chart_type: line
+              dimensions:
+                - name: requests
+        - name: account
+          description: "These metrics refer to an [account](https://docs.nats.io/reference/system/monitor/accstatz) of the server."
+          labels:
+            - name: cluster_name
+              description: "Name of the NATS cluster that the server belongs to. NATS generates one when the cluster has no configured name. `[none]` when the server is not part of a cluster."
+            - name: server_id
+              description: "ID that NATS generates each time the server starts."
+            - name: server_name
+              description: "Name of the server, set with `server_name` in the NATS configuration. Without it, the same as `server_id`."
+            - name: account
+              description: "Name of the account, or its public key when NATS runs in operator mode. `$G` is the default account of NATS."
+          metrics:
+            - name: nats.account_traffic
+              description: Account Traffic
+              unit: bytes/s
+              chart_type: area
+              dimensions:
+                - name: received
+                - name: sent
+            - name: nats.account_messages
+              description: Account Messages
+              unit: messages/s
+              chart_type: line
+              dimensions:
+                - name: received
+                - name: sent
+            - name: nats.account_connections
+              description: Account Active Connections
+              unit: connections
+              chart_type: line
+              dimensions:
+                - name: active
+            - name: nats.account_connections_rate
+              description: Account Connections
+              unit: connections/s
+              chart_type: line
+              dimensions:
+                - name: connections
+            - name: nats.account_subscriptions
+              description: Account Active Subscriptions
+              unit: subscriptions
+              chart_type: line
+              dimensions:
+                - name: active
+            - name: nats.account_slow_consumers
+              description: Account Slow Consumers
+              unit: consumers/s
+              chart_type: line
+              dimensions:
+                - name: slow
+            - name: nats.account_leaf_nodes
+              description: Account Leaf Nodes
+              unit: servers
+              chart_type: line
+              dimensions:
+                - name: leafnode
+        - name: route
+          description: "These metrics refer to a [route](https://docs.nats.io/reference/system/monitor/routez), a connection to another server of the same cluster. NATS opens several routes between two servers."
+          labels:
+            - name: cluster_name
+              description: "Name of the NATS cluster that the server belongs to. NATS generates one when the cluster has no configured name. `[none]` when the server is not part of a cluster."
+            - name: server_id
+              description: "ID that NATS generates each time the server starts."
+            - name: server_name
+              description: "Name of the server, set with `server_name` in the NATS configuration. Without it, the same as `server_id`."
+            - name: route_id
+              description: "ID of the route on this server. NATS assigns a new one to every connection."
+            - name: remote_id
+              description: "`server_id` of the server at the other end of the route."
+          metrics:
+            - name: nats.route_traffic
+              description: Route Traffic
+              unit: bytes/s
+              chart_type: area
+              dimensions:
+                - name: in
+                - name: out
+            - name: nats.route_messages
+              description: Route Messages
+              unit: messages/s
+              chart_type: line
+              dimensions:
+                - name: in
+                - name: out
+            - name: nats.route_subscriptions
+              description: Route Active Subscriptions
+              unit: subscriptions
+              chart_type: line
+              dimensions:
+                - name: active
+        - name: inbound gateway connection
+          description: "These metrics refer to a [gateway connection](https://docs.nats.io/reference/system/monitor/gatewayz) that a server of a remote cluster opened to this server."
+          labels:
+            - name: cluster_name
+              description: "Name of the NATS cluster that the server belongs to. NATS generates one when the cluster has no configured name. `[none]` when the server is not part of a cluster."
+            - name: server_id
+              description: "ID that NATS generates each time the server starts."
+            - name: server_name
+              description: "Name of the server, set with `server_name` in the NATS configuration. Without it, the same as `server_id`."
+            - name: gateway
+              description: "Name of the gateway of this server, which is the name of its cluster."
+            - name: remote_gateway
+              description: "Name of the gateway of the remote cluster."
+            - name: cid
+              description: "ID of the connection on this server. NATS assigns a new one to every connection."
+          metrics:
+            - name: nats.inbound_gateway_conn_traffic
+              description: Inbound Gateway Traffic
+              unit: bytes/s
+              chart_type: area
+              dimensions:
+                - name: in
+                - name: out
+            - name: nats.inbound_gateway_conn_messages
+              description: Inbound Gateway Messages
+              unit: messages/s
+              chart_type: line
+              dimensions:
+                - name: in
+                - name: out
+            - name: nats.inbound_gateway_conn_subscriptions
+              description: Inbound Gateway Active Subscriptions
+              unit: subscriptions
+              chart_type: line
+              dimensions:
+                - name: active
+            - name: nats.inbound_gateway_conn_uptime
+              description: Inbound Gateway Connection Uptime
+              unit: seconds
+              chart_type: line
+              dimensions:
+                - name: uptime
+        - name: outbound gateway connection
+          description: "These metrics refer to a [gateway connection](https://docs.nats.io/reference/system/monitor/gatewayz) that this server opened to a remote cluster."
+          labels:
+            - name: cluster_name
+              description: "Name of the NATS cluster that the server belongs to. NATS generates one when the cluster has no configured name. `[none]` when the server is not part of a cluster."
+            - name: server_id
+              description: "ID that NATS generates each time the server starts."
+            - name: server_name
+              description: "Name of the server, set with `server_name` in the NATS configuration. Without it, the same as `server_id`."
+            - name: gateway
+              description: "Name of the gateway of this server, which is the name of its cluster."
+            - name: remote_gateway
+              description: "Name of the gateway of the remote cluster."
+            - name: cid
+              description: "ID of the connection on this server. NATS assigns a new one to every connection."
+          metrics:
+            - name: nats.outbound_gateway_conn_traffic
+              description: Outbound Gateway Traffic
+              unit: bytes/s
+              chart_type: area
+              dimensions:
+                - name: in
+                - name: out
+            - name: nats.outbound_gateway_conn_messages
+              description: Outbound Gateway Messages
+              unit: messages/s
+              chart_type: line
+              dimensions:
+                - name: in
+                - name: out
+            - name: nats.outbound_gateway_conn_subscriptions
+              description: Outbound Gateway Active Subscriptions
+              unit: subscriptions
+              chart_type: line
+              dimensions:
+                - name: active
+            - name: nats.outbound_gateway_conn_uptime
+              description: Outbound Gateway Connection Uptime
+              unit: seconds
+              chart_type: line
+              dimensions:
+                - name: uptime
+        - name: leaf node connection
+          description: "These metrics refer to a [leaf node connection](https://docs.nats.io/reference/system/monitor/leafz), in which one of the two servers extends the other as a leaf node."
+          labels:
+            - name: cluster_name
+              description: "Name of the NATS cluster that the server belongs to. NATS generates one when the cluster has no configured name. `[none]` when the server is not part of a cluster."
+            - name: server_id
+              description: "ID that NATS generates each time the server starts."
+            - name: server_name
+              description: "Name of the server, set with `server_name` in the NATS configuration. Without it, the same as `server_id`."
+            - name: remote_name
+              description: "Name of the server at the other end, or its `server_id` when it has no name."
+            - name: account
+              description: "Name of the account that the connection belongs to on this server."
+            - name: ip
+              description: "IP address of the server at the other end."
+            - name: port
+              description: "Port of the server at the other end."
+          metrics:
+            - name: nats.leaf_node_conn_traffic
+              description: Leaf Node Connection Traffic
+              unit: bytes/s
+              chart_type: area
+              dimensions:
+                - name: in
+                - name: out
+            - name: nats.leaf_node_conn_messages
+              description: Leaf Node Connection Messages
+              unit: messages/s
+              chart_type: line
+              dimensions:
+                - name: in
+                - name: out
+            - name: nats.leaf_node_conn_subscriptions
+              description: Leaf Node Connection Active Subscriptions
+              unit: subscriptions
+              chart_type: line
+              dimensions:
+                - name: active
+            - name: nats.leaf_node_conn_rtt
+              description: Leaf Node Connection RTT
+              unit: microseconds
+              chart_type: line
+              dimensions:
+                - name: rtt

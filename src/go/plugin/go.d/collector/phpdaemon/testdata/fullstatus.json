@@ -1,0 +1,10 @@
+{
+  "idle": 40,
+  "busy": 200,
+  "alive": 350,
+  "shutdown": 500,
+  "preinit": 20,
+  "init": 20,
+  "reloading": 0,
+  "uptime": 15764
+}
